@@ -52,6 +52,8 @@ public partial class MainWindow : Window
         BindPages();
         UpdateUiState();
         InitShellIntegration();
+        InitTextFormatRibbon();
+        InitZoomBoxes();
 
         if (!string.IsNullOrWhiteSpace(startupFile) && File.Exists(startupFile))
             Loaded += (_, _) => OpenFile(startupFile);
@@ -1234,7 +1236,7 @@ public partial class MainWindow : Window
         int count = _pages.Count;
         PageBox.Text = count == 0 ? string.Empty : (_currentPage + 1).ToString();
         PageCountText.Text = $"/ {count}";
-        ZoomText.Text = $"{Math.Round(_zoom * 100)} %";
+        ShowZoomValue();
         StatusPage.Text = count == 0 ? string.Empty : $"Página {_currentPage + 1} de {count}";
     }
 

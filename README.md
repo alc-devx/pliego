@@ -4,7 +4,7 @@ Editor de PDF de escritorio para **Windows 10 y 11**: ver, organizar, editar, co
 con certificado digital** (FNMT, DNIe, certificados de empresa). Hecho en C# con WPF (.NET 10) y PDFium,
 el motor PDF de Chrome. *(El nombre es provisional.)*
 
-Versión actual: **0.8** · Historial: ver la tabla de versiones al final.
+Versión actual: **0.9** · Historial: ver la tabla de versiones al final.
 
 ## Instalar
 
@@ -12,7 +12,9 @@ Descarga `PliegoSetup.exe` (en *Releases*) y ábrelo:
 - Pide permiso de administrador e instala en `Archivos de programa\Pliego`.
 - Crea el acceso en el menú Inicio (aparece al buscar «Pliego») y, si quieres, en el escritorio.
 - Si el equipo no tiene .NET 10 (Escritorio), lo descarga de Microsoft y lo instala.
-- Se desinstala desde *Configuración → Aplicaciones instaladas*.
+- Añade Pliego a «Abrir con», al clic derecho de los PDF («Abrir con Pliego») y a la vista previa del Explorador.
+- Opción para usarlo como programa predeterminado de los PDF (Windows pide confirmarlo: «Establecer como predeterminado»).
+- Se desinstala desde *Configuración → Aplicaciones instaladas* (devuelve la vista previa que hubiera antes).
 
 Al no estar firmado con un certificado de editor, Windows SmartScreen puede avisar la primera vez:
 *Más información → Ejecutar de todas formas*.
@@ -20,14 +22,19 @@ Al no estar firmado con un certificado de editor, Windows SmartScreen puede avis
 ## Qué hace
 
 **Ver y organizar**
-- Desplazamiento continuo, miniaturas, zoom (Ctrl + rueda), buscar (Ctrl+F) con resaltado.
+- Desplazamiento continuo, miniaturas, zoom (Ctrl + rueda, botones o escribiendo el porcentaje), buscar (Ctrl+F) con resaltado.
 - Girar, borrar, mover, insertar (otro PDF o imágenes), extraer y dividir páginas; combinar PDFs;
   crear un PDF desde fotos o escaneos. Arrastrar y soltar. PDFs con contraseña.
-- Imprimir (Ctrl+P), exportar páginas como imágenes, documentos recientes.
+- Imprimir (Ctrl+P) con ventana propia: impresoras, páginas (1-3, 5…), copias, blanco y negro, ajustar al papel
+  y vista previa. Avisa si el servicio de impresión de Windows está parado y permite activarlo.
+- Exportar páginas como imágenes, documentos recientes.
 
 **Editar**
 - Editar el texto como en un procesador de textos: detecta párrafos, alineación, negrita y cursiva y
   recoloca las líneas. Usa la fuente original del PDF siempre que puede (como Acrobat).
+- Pestaña **Formato de texto** al editar (como en Word): fuente, tamaño, negrita, cursiva, colores, alineación.
+  Al pasar el ratón por un texto se ve qué fuente y tamaño tiene.
+- **Duplicar texto** (Ctrl+D o clic derecho): copia con la misma fuente justo debajo.
 - Añadir texto, **tablas** (las celdas se escriben como en una hoja de cálculo), **números de página**
   y **marca de agua**.
 - Imágenes: mover, 8 tiradores, tamaño exacto en cm o %, girar, voltear, recortar, reemplazar, duplicar,
@@ -44,10 +51,13 @@ Al no estar firmado con un certificado de editor, Windows SmartScreen puede avis
 - Firma digital PAdES con los certificados de Windows: lista solo los válidos y distingue persona
   física, representante, sello de empresa, DNIe… Sello visible con la firma manuscrita, sello de
   tiempo (RFC 3161) y validación a largo plazo (LTV). Varias firmas por documento. Verificar firmas.
+- Sello visible con emblema, nombre, «en representación de», fecha con zona horaria y emisor del certificado.
+- Las firmas se comprueban con un validador independiente (poppler `pdfsig`): «Signature is Valid».
 - Importar certificados .pfx/.p12.
 
 **Windows**
-- Vista previa de PDF en el panel del Explorador (Alt+P) y miniaturas de la primera página.
+- Vista previa de PDF en el panel del Explorador (Alt+P), con zoom (Ctrl + rueda, + / −, doble clic),
+  y miniaturas de la primera página. Funciona aunque otro programa (Edge, Brave, Acrobat…) abra los PDF.
 - «Abrir con Pliego» y aparece en Aplicaciones predeterminadas.
 - Interfaz tipo cinta con iconos; botones para agrandar la interfaz.
 
@@ -57,7 +67,7 @@ Requisitos: Windows 10/11 x64 y el SDK de .NET 10 (`winget install Microsoft.Dot
 
 | Script | Qué hace | Resultado |
 |---|---|---|
-| `build.cmd` | Compila y pasa las ~80 pruebas automáticas | `build.log`, `selftest\report.txt` |
+| `build.cmd` | Compila y pasa las ~85 pruebas automáticas | `build.log`, `selftest\report.txt` |
 | `run.cmd` | Abre la versión compilada | |
 | `make_installer.cmd` | Genera el instalador | `instalador\PliegoSetup.exe`, `installer.log` |
 
@@ -77,6 +87,7 @@ src/Pliego.Setup/      Instalador (.NET Framework 4.8, funciona en cualquier Win
 
 | Versión | Fecha | Novedades |
 |---|---|---|
+| 0.9 | 29/11/2026 | Sello de firma nuevo, pestaña Formato de texto, duplicar texto, zoom escrito a mano, ventana de imprimir propia, vista previa con zoom, instalador con «Abrir con» y predeterminado |
 | 0.8 | 29/11/2026 | Comentarios, tablas, números de página, marca de agua, interfaz más grande, instalador, logo |
 | 0.7 | 29/11/2026 | Interfaz tipo cinta, formularios, vista previa del Explorador, filtro de certificados |
 | 0.6 | 28/11/2026 | Edición de texto e imágenes, firma con certificado (versión anterior al control de versiones) |

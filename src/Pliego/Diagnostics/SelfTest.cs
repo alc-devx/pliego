@@ -152,6 +152,16 @@ internal static class SelfTest
             RunPreviewTests(outputFolder, (n, ok, d) => Check(n, ok, d));
             RunFormTests(outputFolder, (n, ok, d) => Check(n, ok, d));
             RunCommentAndTableTests(outputFolder, (n, ok, d) => Check(n, ok, d));
+            RunInputParsingTests((n, ok, d) => Check(n, ok, d));
+            try
+            {
+                var printers = PrintWindow.ListPrinters();
+                report.AppendLine("INFO  impresoras: " + (printers.Count == 0 ? "(ninguna)" : string.Join(" | ", printers.Select(p => p.Name + (p.IsDefault ? " (predeterminada)" : "")))));
+            }
+            catch (Exception ex)
+            {
+                report.AppendLine("INFO  impresoras: error " + ex.GetType().Name + ": " + ex.Message);
+            }
         }
         catch (Exception ex)
         {
@@ -162,6 +172,23 @@ internal static class SelfTest
         report.AppendLine(failures == 0 ? "RESULTADO: OK" : $"RESULTADO: {failures} FALLOS");
         File.WriteAllText(Path.Combine(outputFolder, "report.txt"), report.ToString(), Encoding.UTF8);
         return failures == 0 ? 0 : 1;
+    }
+
+    /// <summary>Lo que escribe el usuario: rangos de páginas al imprimir y zoom a mano.</summary>
+    private static void RunInputParsingTests(Action<string, bool, string> check)
+    {
+        var pages = PrintWindow.ParseRanges("1-3, 5, 8-", 10);
+        check("rangos de páginas", pages.SequenceEqual(new[] { 0, 1, 2, 4, 7, 8, 9 }), string.Join(",", pages));
+        var odd = PrintWindow.ParseRanges("4-2; 2; 40; x", 6);
+        check("rangos al revés y repetidos", odd.SequenceEqual(new[] { 1, 2, 3 }), string.Join(",", odd));
+        bool z1 = MainWindow.TryParseZoom("135", out double a);
+        bool z2 = MainWindow.TryParseZoom("150 %", out double b);
+        bool z3 = MainWindow.TryParseZoom("2x", out double c);
+        bool z4 = MainWindow.TryParseZoom("87,5%", out double d);
+        bool z5 = MainWindow.TryParseZoom("mucho", out _);
+        check("zoom escrito a mano", z1 && z2 && z3 && z4 && !z5 && Math.Abs(a - 1.35) < 1e-9 && Math.Abs(b - 1.5) < 1e-9 &&
+                                     Math.Abs(c - 2) < 1e-9 && Math.Abs(d - 0.875) < 1e-9,
+            $"{a} {b} {c} {d}");
     }
 
     // ------------------------------------------------------------------ edición
@@ -279,6 +306,19 @@ internal static class SelfTest
         double center = newTitle is null ? 0 : (newTitle.Bounds.Left + newTitle.Bounds.Right) / 2;
         check("título sigue centrado y en negrita", newTitle is not null && newTitle.Bold && Math.Abs(center - 0.5) < 0.02,
             $"centro={center:0.000} negrita={newTitle?.Bold}");
+        if (newTitle is not null)
+        {
+            // Duplicar una sola línea: la copia debe ser un párrafo aparte, no unirse al original
+            double shiftTitle = Math.Max(newTitle.LineCount * newTitle.LineSpacing + newTitle.LineSpacing * 1.2,
+                (newTitle.LineCount - 1) * newTitle.LineSpacing + newTitle.FontSize * 2.3);
+            doc.ReplaceTextBlock(0, Array.Empty<int>(), new TextLayout(newTitle.Text, newTitle.Origin - newTitle.Uy * shiftTitle,
+                newTitle.Width, newTitle.FontSize, newTitle.LineSpacing, newTitle.Family, newTitle.Bold, newTitle.Italic,
+                newTitle.Color, TextAlign.Left, newTitle.Ux, newTitle.Uy, KeepOriginalFont: true,
+                OriginalObjectIndex: newTitle.MainObjectIndex, OriginalChars: newTitle.OriginalChars, OriginalFontName: newTitle.OriginalFontName));
+            var titles = doc.GetTextBlocks(0).Where(b => b.Text.Contains("Titulo cambiado")).ToList();
+            check("duplicar una línea (párrafo aparte)", titles.Count == 2 && titles.All(t => t.LineCount == 1),
+                $"bloques={titles.Count} líneas={string.Join("/", titles.Select(t => t.LineCount))}");
+        }
 
         // Texto nuevo en una página
         doc.ReplaceTextBlock(0, Array.Empty<int>(), new TextLayout("Linea nueva\nSegunda linea nueva", new Point(72, 200),
@@ -286,6 +326,22 @@ internal static class SelfTest
         var added = doc.GetTextBlocks(0).FirstOrDefault(b => b.Text.Contains("Linea nueva"));
         check("añadir bloque de texto", added is not null && added.LineCount == 2 && added.Italic && added.Family == FontChoice.Serif,
             $"líneas={added?.LineCount} cursiva={added?.Italic} familia={added?.Family}");
+
+        // Duplicar un texto (como Ctrl+D): misma fuente y tamaño, debajo del original
+        if (added is not null)
+        {
+            double shift = Math.Max(added.LineCount * added.LineSpacing + added.LineSpacing * 1.2,
+                (added.LineCount - 1) * added.LineSpacing + added.FontSize * 2.3);
+            var copyLayout = new TextLayout(added.Text, added.Origin - added.Uy * shift, added.Width, added.FontSize, added.LineSpacing,
+                added.Family, added.Bold, added.Italic, added.Color, added.Align, added.Ux, added.Uy,
+                SystemFamily: added.InstalledFamily, KeepOriginalFont: true, OriginalObjectIndex: added.MainObjectIndex,
+                OriginalChars: added.OriginalChars, OriginalFontName: added.OriginalFontName);
+            doc.ReplaceTextBlock(0, Array.Empty<int>(), copyLayout);
+            var copies = doc.GetTextBlocks(0).Where(b => b.Text.Contains("Linea nueva")).OrderBy(b => b.Bounds.Top).ToList();
+            check("duplicar texto", copies.Count == 2 && Math.Abs(copies[1].FontSize - added.FontSize) < 0.1 && copies[1].Italic &&
+                                    copies[1].Bounds.Top > copies[0].Bounds.Bottom - 0.001,
+                $"copias={copies.Count} tamaños={string.Join("/", copies.Select(c => c.FontSize))}");
+        }
 
         // Fuente original: si las letras ya existen en la fuente del PDF, se reutiliza
         var secondNow = doc.GetTextBlocks(0).First(b => b.Text.Contains("Segundo parrafo"));
@@ -641,6 +697,20 @@ internal static class SelfTest
                 $"firmas={doc.SignatureCount} páginas={doc.PageCount}");
             check("sello visible dibujado", InkIn(stamp, 0.13, 0.85, 0.5, 0.9) > 200, $"tinta={InkIn(stamp, 0.13, 0.85, 0.5, 0.9)}");
         }
+
+        // 1b) Sello pequeño (150 x 40 pt): todo debe caber y la firma seguir siendo válida
+        byte[] small = PdfSigner.Sign(original, cert, new SignatureRequest
+        {
+            PageIndex = 0,
+            Rectangle = new double[] { 72, 72, 222, 112 },
+            Reason = "Visto bueno"
+        });
+        File.WriteAllBytes(Path.Combine(folder, "firmado_pequeno.pdf"), small);
+        var checksSmall = PdfSigner.Verify(small);
+        check("sello pequeño", checksSmall.Count == 1 && checksSmall[0].IntegrityOk, Describe(checksSmall));
+        check("medidas de Helvetica", Math.Abs(PdfSigner.HelveticaWidth("Hola", false) - 2.056) < 0.001 &&
+                                      PdfSigner.HelveticaWidth("Á", true) > 0.7,
+            $"Hola={PdfSigner.HelveticaWidth("Hola", false):0.000}");
 
         // 2) Segunda firma: la primera debe seguir siendo válida
         byte[] signed2 = PdfSigner.Sign(signed1, cert, new SignatureRequest { PageIndex = 1, Rectangle = new double[] { 300, 72, 520, 130 } });

@@ -14,6 +14,7 @@ internal sealed class SetupForm : Form
     private readonly Label _title = new() { AutoSize = false, ForeColor = Color.White, Font = new Font("Segoe UI Semibold", 18f), Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(20, 0, 0, 0) };
     private readonly Label _text = new() { AutoSize = false, Font = new Font("Segoe UI", 10f), Location = new Point(24, 96), Size = new Size(470, 120) };
     private readonly CheckBox _desktop = new() { Text = "Crear un acceso directo en el escritorio", Checked = true, AutoSize = true, Font = new Font("Segoe UI", 9.5f), Location = new Point(26, 222) };
+    private readonly CheckBox _default = new() { Text = "Abrir los PDF con Pliego (programa predeterminado)", Checked = true, AutoSize = true, Font = new Font("Segoe UI", 9.5f), Location = new Point(26, 248) };
     private readonly CheckBox _launch = new() { Text = "Abrir Pliego al terminar", Checked = true, AutoSize = true, Font = new Font("Segoe UI", 9.5f), Location = new Point(26, 222), Visible = false };
     private readonly ProgressBar _progress = new() { Location = new Point(26, 230), Size = new Size(466, 18), Visible = false };
     private readonly Label _status = new() { AutoSize = false, Font = new Font("Segoe UI", 9f), ForeColor = Color.DimGray, Location = new Point(26, 254), Size = new Size(466, 20), Visible = false };
@@ -46,7 +47,7 @@ internal sealed class SetupForm : Form
         var header = new Panel { Dock = DockStyle.Top, Height = 72, BackColor = Accent };
         header.Controls.Add(_title);
         Controls.Add(header);
-        Controls.AddRange(new Control[] { _text, _desktop, _launch, _progress, _status, _ok, _cancel });
+        Controls.AddRange(new Control[] { _text, _desktop, _default, _launch, _progress, _status, _ok, _cancel });
         AcceptButton = _ok;
 
         if (uninstall)
@@ -55,6 +56,7 @@ internal sealed class SetupForm : Form
             _text.Text = $"Se quitará Pliego de este equipo ({Installer.InstallDir}), con sus accesos directos y la vista previa de PDF " +
                          "en el Explorador.\n\nTus documentos PDF no se tocan.";
             _desktop.Visible = false;
+            _default.Visible = false;
             _ok.Text = "Desinstalar";
         }
         else
@@ -64,7 +66,7 @@ internal sealed class SetupForm : Form
             _text.Text = "Ver, editar, organizar y firmar documentos PDF.\n\n" +
                          $"Se instalará en {Installer.InstallDir}." +
                          (runtime ? "" : "\n\nTambién se descargará e instalará .NET 10 de Microsoft (unos 60 MB), que Pliego necesita.") +
-                         "\n\nAl abrirlo, los PDF se verán también en la vista previa del Explorador.";
+                         "\n\nLos PDF se verán en la vista previa del Explorador (Alt+P) y Pliego saldrá en «Abrir con».";
             _ok.Text = "Instalar";
         }
 
@@ -84,6 +86,17 @@ internal sealed class SetupForm : Form
     {
         if (_finished)
         {
+            if (!_uninstall && _default.Checked)
+            {
+                try
+                {
+                    Installer.OpenDefaultAppsAsUser();
+                }
+                catch (Exception)
+                {
+                    // se puede hacer desde Pliego: Archivo → Integración con Windows
+                }
+            }
             if (!_uninstall && _launch.Checked)
             {
                 try
@@ -112,6 +125,7 @@ internal sealed class SetupForm : Form
         _busy = true;
         _ok.Enabled = false;
         _desktop.Visible = false;
+        _default.Visible = false;
         _progress.Visible = _status.Visible = true;
         bool desktop = _desktop.Checked;
         void Report(int percent, string message) => BeginInvoke(new Action(() =>
@@ -133,9 +147,14 @@ internal sealed class SetupForm : Form
             }
             else
             {
-                _text.Text = "Pliego está instalado.\n\nLo tienes en el menú Inicio" + (desktop ? " y en el escritorio" : "") + ".\n" +
-                             "Para que los PDF se abran siempre con Pliego: dentro de Pliego, Archivo → Integración con Windows → Abrir los PDF con Pliego.";
+                _text.Text = "Pliego está instalado.\n\nLo tienes en el menú Inicio" + (desktop ? " y en el escritorio" : "") +
+                             " y en el clic derecho de los PDF («Abrir con Pliego»).\n\n" +
+                             (_default.Checked
+                                 ? "Al pulsar Terminar se abrirá la configuración de Windows: pulsa «Establecer como predeterminado» y listo (Windows exige que lo confirmes tú)."
+                                 : "Si más adelante quieres que los PDF se abran siempre con Pliego: Archivo → Integración con Windows.");
                 _progress.Visible = _status.Visible = false;
+                _text.Height = 160;
+                _launch.Top = 264;
                 _launch.Visible = true;
             }
             _ok.Text = "Terminar";

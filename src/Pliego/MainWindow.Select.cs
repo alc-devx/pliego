@@ -679,9 +679,14 @@ public partial class MainWindow
 
     private void DuplicateSelection()
     {
+        if (_doc is not null && _selection is { Block: { } textBlock } textSelection)
+        {
+            DuplicateTextBlock(textSelection.Page, textSelection.Element, textBlock);
+            return;
+        }
         if (_doc is null || _selection is not { ImageIndex: { } imageIndex } selection)
         {
-            if (_selection is not null) SetStatus("Duplicar solo está disponible para imágenes.");
+            if (_selection is not null) SetStatus("Para duplicar, selecciona una sola imagen o un solo texto.");
             return;
         }
         var page = selection.Page;
@@ -779,6 +784,7 @@ public partial class MainWindow
             {
                 Add(menu, "Editar texto", () => { ClearSelection(); OpenEditorForBlock(page, element, block); }, gesture: "Doble clic");
                 Add(menu, "Copiar texto", () => CopySelection(), gesture: "Ctrl+C");
+                Add(menu, "Duplicar texto", () => DuplicateTextBlock(page, element, block), gesture: "Ctrl+D");
             }
             if (selection.ImageIndex is { } imageIndex)
             {

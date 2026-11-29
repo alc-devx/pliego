@@ -101,7 +101,7 @@ internal static class Pdfium
                 {
                     if (bitmap == IntPtr.Zero) return null;
                     FPDFBitmap_FillRect(bitmap, 0, 0, width, height, 0xFFFFFFFF);
-                    FPDF_RenderPageBitmap(bitmap, page, 0, 0, width, height, 0, FPDF_ANNOT | FPDF_LCD_TEXT);
+                    FPDF_RenderPageBitmap(bitmap, page, 0, 0, width, height, 0, FPDF_ANNOT);
                     int stride = FPDFBitmap_GetStride(bitmap);
                     var result = new Bitmap(width, height, PixelFormat.Format32bppRgb);
                     var data = result.LockBits(new Rectangle(0, 0, width, height), ImageLockMode.WriteOnly, PixelFormat.Format32bppRgb);

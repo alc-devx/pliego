@@ -167,7 +167,10 @@ public partial class MainWindow
             if (block is null) ShowHover(null, null);
             else if (_hoverPage != page || _hover is null || Math.Abs(_hover.X - (block.Bounds.X * 1000 - 3)) > 0.01 ||
                      Math.Abs(_hover.Y - (block.Bounds.Y * 1000 - 3)) > 0.01)
+            {
                 ShowHover(page, block.Bounds);
+                SetStatus(DescribeBlock(block) + " · Clic para editarlo");
+            }
         }
     }
 

@@ -192,6 +192,22 @@
                                 </MultiTrigger.Conditions>
                                 <Setter TargetName="Bd" Property="Background" Value="#2E6396" />
                             </MultiTrigger>
+                            <!-- Pestaña contextual (Formato de texto): solo aparece al editar, en otro color -->
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
+                                    <Condition Property="Tag" Value="contextual" />
+                                    <Condition Property="IsSelected" Value="False" />
+                                </MultiTrigger.Conditions>
+                                <Setter TargetName="Bd" Property="Background" Value="#7A3FB8" />
+                                <Setter TargetName="Hd" Property="TextElement.Foreground" Value="White" />
+                            </MultiTrigger>
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
+                                    <Condition Property="Tag" Value="contextual" />
+                                    <Condition Property="IsSelected" Value="True" />
+                                </MultiTrigger.Conditions>
+                                <Setter TargetName="Hd" Property="TextElement.Foreground" Value="#7A3FB8" />
+                            </MultiTrigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
@@ -238,7 +254,9 @@
                                 </StackPanel>
                                 <StackPanel Orientation="Horizontal">
                                     <Button Style="{StaticResource Small}" Tag="&#xE71F;" Foreground="{StaticResource ViewColor}" Click="ZoomOut_Click" ToolTip="Alejar (Ctrl+-)" />
-                                    <TextBlock x:Name="ZoomText" Text="100 %" Width="44" TextAlignment="Center" VerticalAlignment="Center" Foreground="#333" />
+                                    <ComboBox x:Name="ZoomBox" Width="72" Height="24" IsEditable="True" Margin="2,0" VerticalContentAlignment="Center"
+                                              ToolTip="Zoom: escribe un valor (por ejemplo 135) y pulsa Intro, o elige uno de la lista"
+                                              AutomationProperties.Name="Zoom" />
                                     <Button Style="{StaticResource Small}" Tag="&#xE8A3;" Foreground="{StaticResource ViewColor}" Click="ZoomIn_Click" ToolTip="Acercar (Ctrl++)" />
                                     <Button Style="{StaticResource Small}" Tag="&#xE740;" Foreground="{StaticResource ViewColor}" Click="FitWidth_Click" ToolTip="Ajustar al ancho (Ctrl+0)" Content="Ancho" />
                                 </StackPanel>
@@ -388,6 +406,11 @@
                             <StackPanel Orientation="Horizontal">
                                 <Button Style="{StaticResource Big}" Foreground="{StaticResource ViewColor}" Tag="&#xE71F;" Content="Alejar" Click="ZoomOut_Click" />
                                 <Button Style="{StaticResource Big}" Foreground="{StaticResource ViewColor}" Tag="&#xE8A3;" Content="Acercar" Click="ZoomIn_Click" />
+                                <StackPanel VerticalAlignment="Center" Margin="6,0,2,0">
+                                    <TextBlock Text="Porcentaje" FontSize="11" Foreground="#55606E" Margin="0,0,0,3" />
+                                    <ComboBox x:Name="ViewZoomBox" Width="80" Height="24" IsEditable="True" VerticalContentAlignment="Center"
+                                              ToolTip="Escribe el zoom que quieras (10 a 600) y pulsa Intro" AutomationProperties.Name="Zoom" />
+                                </StackPanel>
                             </StackPanel>
                         </HeaderedContentControl>
                         <HeaderedContentControl Style="{StaticResource Group}" Header="Ajustar">
@@ -401,6 +424,68 @@
                             <StackPanel Orientation="Horizontal">
                                 <Button Style="{StaticResource Big}" Foreground="{StaticResource ViewColor}" Tag="&#xE8E8;" Content="Letra más grande" Click="LargerUi_Click" ToolTip="Agrandar botones y menús (para ver mejor)" />
                                 <Button Style="{StaticResource Big}" Foreground="{StaticResource ViewColor}" Tag="&#xE8E7;" Content="Letra más pequeña" Click="SmallerUi_Click" />
+                            </StackPanel>
+                        </HeaderedContentControl>
+                    </StackPanel>
+                </TabItem>
+
+                <!-- Formato de texto (solo mientras se edita un texto, como en Word) -->
+                <TabItem x:Name="TextFormatTabItem" Header="Formato de texto" Tag="contextual" Visibility="Collapsed">
+                    <StackPanel x:Name="TextFormatTab" Orientation="Horizontal">
+                        <HeaderedContentControl Style="{StaticResource Group}" Header="Fuente">
+                            <StackPanel VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal">
+                                    <ComboBox x:Name="FmtFamily" Width="200" Height="25" ToolTip="Fuente del texto" AutomationProperties.Name="Fuente" />
+                                    <ComboBox x:Name="FmtSize" Width="60" Height="25" IsEditable="True" Margin="4,0,0,0"
+                                              ToolTip="Tamaño en puntos: elige uno o escríbelo" AutomationProperties.Name="Tamaño de letra" />
+                                    <Button x:Name="FmtGrow" Style="{StaticResource Small}" Foreground="{StaticResource EditColor}" Tag="&#xE8E8;"
+                                            ToolTip="Agrandar la letra" AutomationProperties.Name="Agrandar la letra" />
+                                    <Button x:Name="FmtShrink" Style="{StaticResource Small}" Foreground="{StaticResource EditColor}" Tag="&#xE8E7;"
+                                            ToolTip="Reducir la letra" AutomationProperties.Name="Reducir la letra" />
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                                    <ToggleButton x:Name="FmtBold" Content="N" FontWeight="Bold" Width="28" Height="24" Focusable="False"
+                                                  ToolTip="Negrita (Ctrl+B)" AutomationProperties.Name="Negrita" />
+                                    <ToggleButton x:Name="FmtItalic" Content="K" FontStyle="Italic" FontFamily="Georgia" Width="28" Height="24" Margin="3,0,0,0" Focusable="False"
+                                                  ToolTip="Cursiva (Ctrl+I)" AutomationProperties.Name="Cursiva" />
+                                    <TextBlock Text="Color:" VerticalAlignment="Center" Margin="10,0,4,0" Foreground="#55606E" />
+                                    <WrapPanel x:Name="FmtColors" VerticalAlignment="Center" MaxWidth="230" />
+                                </StackPanel>
+                            </StackPanel>
+                        </HeaderedContentControl>
+                        <HeaderedContentControl Style="{StaticResource Group}" Header="Párrafo">
+                            <StackPanel VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal">
+                                    <ToggleButton x:Name="FmtAlignLeft" Width="30" Height="25" Focusable="False" ToolTip="Alinear a la izquierda" AutomationProperties.Name="Alinear a la izquierda">
+                                        <Path Data="M0,0.5 H14 M0,4.5 H9 M0,8.5 H14 M0,12.5 H9" Stroke="#333" StrokeThickness="1.4" />
+                                    </ToggleButton>
+                                    <ToggleButton x:Name="FmtAlignCenter" Width="30" Height="25" Margin="2,0,0,0" Focusable="False" ToolTip="Centrar" AutomationProperties.Name="Centrar">
+                                        <Path Data="M0,0.5 H14 M2.5,4.5 H11.5 M0,8.5 H14 M2.5,12.5 H11.5" Stroke="#333" StrokeThickness="1.4" />
+                                    </ToggleButton>
+                                    <ToggleButton x:Name="FmtAlignRight" Width="30" Height="25" Margin="2,0,0,0" Focusable="False" ToolTip="Alinear a la derecha" AutomationProperties.Name="Alinear a la derecha">
+                                        <Path Data="M0,0.5 H14 M5,4.5 H14 M0,8.5 H14 M5,12.5 H14" Stroke="#333" StrokeThickness="1.4" />
+                                    </ToggleButton>
+                                    <ToggleButton x:Name="FmtAlignJustify" Width="30" Height="25" Margin="2,0,0,0" Focusable="False" ToolTip="Justificar" AutomationProperties.Name="Justificar">
+                                        <Path Data="M0,0.5 H14 M0,4.5 H14 M0,8.5 H14 M0,12.5 H8" Stroke="#333" StrokeThickness="1.4" />
+                                    </ToggleButton>
+                                </StackPanel>
+                                <TextBlock x:Name="FmtInfo" FontSize="11" Foreground="#6B7785" Margin="0,7,0,0" MaxWidth="230" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                        </HeaderedContentControl>
+                        <HeaderedContentControl Style="{StaticResource Group}" Header="Texto">
+                            <StackPanel Orientation="Horizontal">
+                                <Button x:Name="FmtDuplicate" Style="{StaticResource Big}" Foreground="{StaticResource EditColor}" Tag="&#xE8C8;" Content="Duplicar" Focusable="False"
+                                        ToolTip="Hacer una copia de este texto justo debajo (Ctrl+D)" />
+                                <Button x:Name="FmtDelete" Style="{StaticResource Big}" Foreground="{StaticResource SignColor}" Tag="&#xE74D;" Content="Eliminar" Focusable="False"
+                                        ToolTip="Borrar este texto de la página" />
+                            </StackPanel>
+                        </HeaderedContentControl>
+                        <HeaderedContentControl Style="{StaticResource Group}" Header="Terminar">
+                            <StackPanel Orientation="Horizontal">
+                                <Button x:Name="FmtApply" Style="{StaticResource Big}" Foreground="{StaticResource PageColor}" Tag="&#xE8FB;" Content="Aplicar" Focusable="False"
+                                        ToolTip="Guardar el cambio en la página (Ctrl+Intro)" />
+                                <Button x:Name="FmtCancel" Style="{StaticResource Big}" Foreground="#666" Tag="&#xE711;" Content="Cancelar" Focusable="False"
+                                        ToolTip="Dejar el texto como estaba (Esc)" />
                             </StackPanel>
                         </HeaderedContentControl>
                     </StackPanel>
@@ -642,6 +727,20 @@
                                 </StackPanel>
                             </Button>
                         </WrapPanel>
+                        <Border x:Name="DefaultBanner" Visibility="Collapsed" Margin="6,20,6,0" Padding="14,10" CornerRadius="8"
+                                Background="#EEF4FB" BorderBrush="#C9D8EC" BorderThickness="1">
+                            <DockPanel>
+                                <TextBlock DockPanel.Dock="Left" Style="{StaticResource Glyph}" Text="&#xE8A7;" FontSize="22" Foreground="{StaticResource FileColor}" Margin="0,0,12,0" />
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                                    <Button Content="Sí, usar Pliego" Padding="12,4" Click="DefaultBannerYes_Click" FontWeight="SemiBold" />
+                                    <Button Content="Ahora no" Padding="10,4" Margin="6,0,0,0" Click="DefaultBannerNo_Click" />
+                                </StackPanel>
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock Text="¿Abrir los PDF con Pliego al hacer doble clic?" FontWeight="SemiBold" Foreground="#163A5C" />
+                                    <TextBlock Text="Windows te pedirá confirmarlo: pulsa «Establecer como predeterminado»." Foreground="#55606E" FontSize="11.5" Margin="0,2,0,0" />
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
                         <TextBlock x:Name="RecentHeader" Text="Recientes" FontWeight="SemiBold" Foreground="#163A5C" FontSize="14" Margin="6,26,0,6" Visibility="Collapsed" />
                         <StackPanel x:Name="RecentPanel" Margin="6,0" />
                     </StackPanel>

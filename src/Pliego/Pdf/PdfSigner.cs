@@ -388,6 +388,12 @@ public static class PdfSigner
 
     // ------------------------------------------------------------------ apariencia
 
+    // Colores del sello (los del logo de Pliego)
+    private const string SealViolet = "0.43 0.31 0.84";
+    private const string SealTeal = "0.09 0.60 0.62";
+    private const string InkDark = "0.13 0.15 0.20";
+    private const string InkGray = "0.36 0.39 0.45";
+
     private static PdfStream BuildAppearance(double width, double height, X509Certificate2 certificate,
         SignatureRequest request, PdfRef? imageRef, PixelData? hw)
     {
@@ -404,56 +410,87 @@ public static class PdfSigner
             // sin organización
         }
         string? taxId = request.ShowTaxId ? TaxId(certificate) : null;
-        string date = request.Time.ToLocalTime().ToString("dd/MM/yyyy HH:mm", CultureInfo.InvariantCulture);
-
-        // Tamaño de letra que hace caber la línea más larga (Helvetica ≈ 0,52 em por carácter)
-        double FitSize(IEnumerable<string> lines, double maxSize, double available) =>
-            Math.Max(3, Math.Min(maxSize, available / (Math.Max(1, lines.Max(l => l.Length)) * 0.52)));
-
-        void TextLines(IList<(string Text, bool Bold)> lines, double left, double top, double size, bool center)
-        {
-            content.Append("BT 0.15 0.15 0.15 rg\n");
-            double y = top - size;
-            foreach (var (text, bold) in lines)
-            {
-                double x = center ? Math.Max(2, (width - text.Length * size * 0.52) / 2) : left;
-                content.Append($"{(bold ? "/F2" : "/F1")} {F(size)} Tf 1 0 0 1 {F(x)} {F(y)} Tm ({EscapeWinAnsi(text)}) Tj\n");
-                y -= size * 1.25;
-            }
-            content.Append("ET\n");
-        }
+        var local = request.Time.ToLocalTime();
+        string offset = local.Offset.ToString((local.Offset < TimeSpan.Zero ? "\\-" : "\\+") + "hh\\:mm", CultureInfo.InvariantCulture);
+        string date = local.ToString("dd/MM/yyyy HH:mm:ss", CultureInfo.InvariantCulture) + " (UTC" + offset + ")";
+        string issuer = certificate.GetNameInfo(X509NameType.SimpleName, forIssuer: true);
 
         if (imageRef is not null && hw is not null)
-        {
-            // Estilo "firma manuscrita": el garabato arriba y una línea discreta con los datos debajo
-            var lines = new List<(string, bool)>
-            {
-                ($"Firmado digitalmente por {name}{(taxId is null ? "" : " - " + taxId)}", false),
-            };
-            if (organization is not null) lines.Add(($"en representación de {organization}", false));
-            lines.Add(
-                (date + (string.IsNullOrWhiteSpace(request.Reason) ? "" : " - " + request.Reason), false));
-            double size = FitSize(lines.Select(l => l.Item1), 7, width - 6);
-            double textBlock = lines.Count * size * 1.25 + 3;
-            double maxW = width - 6, maxH = Math.Max(4, height - textBlock - 6);
-            double scale = Math.Min(maxW / hw.Width, maxH / hw.Height);
-            double w = hw.Width * scale, h = hw.Height * scale;
-            content.Append($"q {F(w)} 0 0 {F(h)} {F((width - w) / 2)} {F(textBlock + 4)} cm /Im1 Do Q\n");
-            content.Append($"q 0.6 0.6 0.6 RG 0.5 w 4 {F(textBlock + 1)} m {F(width - 4)} {F(textBlock + 1)} l S Q\n");
-            TextLines(lines, 3, textBlock, size, center: true);
-        }
+            HandwritingStamp();
         else
+            TextStamp();
+
+        // ---- Estilo "solo texto": tarjeta con el emblema a la izquierda y los datos a la derecha
+        void TextStamp()
         {
-            // Estilo "solo texto"
-            content.Append($"q 0.18 0.35 0.65 RG 0.8 w 0.4 0.4 {F(width - 0.8)} {F(height - 0.8)} re S Q\n");
-            var lines = new List<(string, bool)> { ("Firmado digitalmente por:", false), (name, true) };
-            if (organization is not null) lines.Add(("En representación de: " + organization, false));
-            if (taxId is not null) lines.Add(("NIF: " + taxId, false));
-            lines.Add(("Fecha: " + date, false));
-            if (!string.IsNullOrWhiteSpace(request.Reason)) lines.Add(("Motivo: " + request.Reason, false));
-            if (!string.IsNullOrWhiteSpace(request.Location)) lines.Add(("Lugar: " + request.Location, false));
-            double size = Math.Min(FitSize(lines.Select(l => l.Item1), 10, width - 10), (height - 6) / (lines.Count * 1.25));
-            TextLines(lines, 6, height - 3, Math.Max(3, size), center: false);
+            double pad = Math.Clamp(Math.Min(width, height) * 0.07, 2, 7);
+            double radius = Math.Min(6, Math.Min(width, height) * 0.12);
+            content.Append($"q 0.965 0.97 0.995 rg {SealViolet} RG 0.9 w ");
+            RoundedRect(content, 0.45, 0.45, width - 0.9, height - 0.9, radius);
+            content.Append("B Q\n");
+            // franja de color arriba (como la cabecera de una tarjeta)
+            content.Append("q ");
+            RoundedRect(content, 0.45, 0.45, width - 0.9, height - 0.9, radius);
+            content.Append($"W n {SealViolet} rg 0 {F(height - 2.6)} {F(width)} 2.6 re f Q\n");
+
+            double sealR = Math.Min(height * 0.30, width * 0.11);
+            bool showSeal = sealR >= 5;
+            double textLeft = pad;
+            if (showSeal)
+            {
+                double cx = pad + sealR + 1, cy = height / 2;
+                Seal(content, cx, cy, sealR);
+                double sep = cx + sealR + pad;
+                content.Append($"q 0.82 0.84 0.90 RG 0.6 w {F(sep)} {F(pad + 1)} m {F(sep)} {F(height - pad - 3)} l S Q\n");
+                textLeft = sep + pad;
+            }
+
+            var lines = new List<StampLine>
+            {
+                new("FIRMADO DIGITALMENTE", true, 0.72, SealViolet, 0.08),
+                new(name, true, 1.12, InkDark),
+            };
+            if (organization is not null) lines.Add(new("en representación de " + organization, false, 0.86, InkDark));
+            if (taxId is not null) lines.Add(new("NIF: " + taxId, false, 0.82, InkGray));
+            lines.Add(new("Fecha: " + date, false, 0.82, InkGray));
+            if (!string.IsNullOrWhiteSpace(request.Reason)) lines.Add(new("Motivo: " + request.Reason, false, 0.82, InkGray));
+            if (!string.IsNullOrWhiteSpace(request.Location)) lines.Add(new("Lugar: " + request.Location, false, 0.82, InkGray));
+            if (!string.IsNullOrWhiteSpace(issuer)) lines.Add(new("Certificado: " + issuer, false, 0.70, InkGray));
+
+            double available = width - textLeft - pad;
+            double size = FitLines(lines, available, height - 2 * pad - 3, 10);
+            double total = lines.Sum(l => l.Scale * size * 1.22);
+            double top = (height - 2.4) / 2 + total / 2;
+            WriteLines(content, lines, textLeft, top, size, center: false, width);
+        }
+
+        // ---- Estilo "firma manuscrita": el garabato arriba y debajo una línea con emblema y datos
+        void HandwritingStamp()
+        {
+            var lines = new List<StampLine>
+            {
+                new($"Firmado digitalmente por {name}{(taxId is null ? "" : " - " + taxId)}", true, 1, InkDark),
+            };
+            if (organization is not null) lines.Add(new("en representación de " + organization, false, 0.95, InkDark));
+            lines.Add(new(date + (string.IsNullOrWhiteSpace(request.Reason) ? "" : " · " + request.Reason), false, 0.92, InkGray));
+
+            double size = Math.Max(3, Math.Min(7.5, height * 0.075));
+            double blockH = lines.Sum(l => l.Scale * size * 1.22);
+            double sealR = blockH / 2;
+            double textLeft = 3 + 2 * sealR + 4;
+            size = FitLines(lines, width - textLeft - 3, Math.Max(6, height * 0.36), size);
+            blockH = lines.Sum(l => l.Scale * size * 1.22);
+            sealR = Math.Max(2.5, blockH / 2 - 0.5);
+            textLeft = 3 + 2 * sealR + 4;
+
+            double textTop = blockH + 2;
+            double maxW = width - 6, maxH = Math.Max(4, height - textTop - 7);
+            double scale = Math.Min(maxW / hw!.Width, maxH / hw.Height);
+            double w = hw.Width * scale, h = hw.Height * scale;
+            content.Append($"q {F(w)} 0 0 {F(h)} {F((width - w) / 2)} {F(textTop + 5)} cm /Im1 Do Q\n");
+            content.Append($"q {SealViolet} RG 0.7 w 3 {F(textTop + 2.5)} m {F(width - 3)} {F(textTop + 2.5)} l S Q\n");
+            Seal(content, 3 + sealR, textTop / 2 + 0.5, sealR);
+            WriteLines(content, lines, textLeft, textTop, size, center: false, width);
         }
 
         var fontRegular = new PdfDict();
@@ -481,6 +518,110 @@ public static class PdfSigner
         dict.Set("BBox", new PdfArray { Items = { new PdfNumber(0), new PdfNumber(0), new PdfNumber(width), new PdfNumber(height) } });
         dict.Set("Resources", resources);
         return new PdfStream(dict, Encoding.Latin1.GetBytes(content.ToString()));
+    }
+
+    /// <summary>Una línea del sello: texto, negrita, tamaño relativo, color y espaciado entre letras (en em).</summary>
+    private sealed record StampLine(string Text, bool Bold, double Scale, string Color, double Tracking = 0);
+
+    /// <summary>Tamaño base que hace caber todas las líneas a lo ancho y a lo alto.</summary>
+    private static double FitLines(IList<StampLine> lines, double availableWidth, double availableHeight, double maxSize)
+    {
+        double widest = lines.Max(l => (HelveticaWidth(l.Text, l.Bold) + l.Tracking * Math.Max(0, l.Text.Length - 1)) * l.Scale);
+        double byWidth = availableWidth / Math.Max(0.1, widest);
+        double byHeight = availableHeight / Math.Max(0.1, lines.Sum(l => l.Scale * 1.22));
+        return Math.Max(2.5, Math.Min(maxSize, Math.Min(byWidth, byHeight)));
+    }
+
+    private static void WriteLines(StringBuilder content, IList<StampLine> lines, double left, double top, double size, bool center, double width)
+    {
+        string F(double v) => v.ToString("0.###", CultureInfo.InvariantCulture);
+        content.Append("BT\n");
+        double y = top;
+        foreach (var line in lines)
+        {
+            double s = size * line.Scale;
+            y -= s * 1.02;
+            double lineWidth = (HelveticaWidth(line.Text, line.Bold) + line.Tracking * Math.Max(0, line.Text.Length - 1)) * s;
+            double x = center ? Math.Max(2, (width - lineWidth) / 2) : left;
+            content.Append($"{line.Color} rg {(line.Bold ? "/F2" : "/F1")} {F(s)} Tf {F(line.Tracking * s)} Tc 1 0 0 1 {F(x)} {F(y)} Tm ({EscapeWinAnsi(line.Text)}) Tj\n");
+            y -= s * 0.20;
+        }
+        content.Append("0 Tc ET\n");
+    }
+
+    /// <summary>Emblema redondo con una marca de verificación (violeta y turquesa, como el logo).</summary>
+    private static void Seal(StringBuilder content, double cx, double cy, double r)
+    {
+        string F(double v) => v.ToString("0.###", CultureInfo.InvariantCulture);
+        content.Append($"q {SealViolet} rg ");
+        Circle(content, cx, cy, r);
+        content.Append("f ");
+        content.Append($"{SealTeal} rg ");
+        Circle(content, cx, cy, r * 0.80);
+        content.Append("f ");
+        content.Append($"1 1 1 RG {F(r * 0.17)} w 1 J 1 j ");
+        content.Append($"{F(cx - r * 0.40)} {F(cy + r * 0.02)} m {F(cx - r * 0.10)} {F(cy - r * 0.30)} l {F(cx + r * 0.42)} {F(cy + r * 0.34)} l S Q\n");
+    }
+
+    private static void Circle(StringBuilder content, double cx, double cy, double r)
+    {
+        string F(double v) => v.ToString("0.###", CultureInfo.InvariantCulture);
+        double k = r * 0.5523;
+        content.Append($"{F(cx + r)} {F(cy)} m ");
+        content.Append($"{F(cx + r)} {F(cy + k)} {F(cx + k)} {F(cy + r)} {F(cx)} {F(cy + r)} c ");
+        content.Append($"{F(cx - k)} {F(cy + r)} {F(cx - r)} {F(cy + k)} {F(cx - r)} {F(cy)} c ");
+        content.Append($"{F(cx - r)} {F(cy - k)} {F(cx - k)} {F(cy - r)} {F(cx)} {F(cy - r)} c ");
+        content.Append($"{F(cx + k)} {F(cy - r)} {F(cx + r)} {F(cy - k)} {F(cx + r)} {F(cy)} c h ");
+    }
+
+    private static void RoundedRect(StringBuilder content, double x, double y, double w, double h, double r)
+    {
+        string F(double v) => v.ToString("0.###", CultureInfo.InvariantCulture);
+        r = Math.Max(0, Math.Min(r, Math.Min(w, h) / 2));
+        double k = r * 0.5523;
+        content.Append($"{F(x + r)} {F(y)} m {F(x + w - r)} {F(y)} l ");
+        content.Append($"{F(x + w - r + k)} {F(y)} {F(x + w)} {F(y + r - k)} {F(x + w)} {F(y + r)} c ");
+        content.Append($"{F(x + w)} {F(y + h - r)} l ");
+        content.Append($"{F(x + w)} {F(y + h - r + k)} {F(x + w - r + k)} {F(y + h)} {F(x + w - r)} {F(y + h)} c ");
+        content.Append($"{F(x + r)} {F(y + h)} l ");
+        content.Append($"{F(x + r - k)} {F(y + h)} {F(x)} {F(y + h - r + k)} {F(x)} {F(y + h - r)} c ");
+        content.Append($"{F(x)} {F(y + r)} l ");
+        content.Append($"{F(x)} {F(y + r - k)} {F(x + r - k)} {F(y)} {F(x + r)} {F(y)} c h ");
+    }
+
+    // Anchos de Helvetica y Helvetica-Bold (caracteres 32..126, en milésimas de em), de las métricas estándar de Adobe
+    private static readonly short[] HelveticaRegular =
+    {
+        278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,
+        278,278,584,584,584,556,1015,667,667,722,722,667,611,778,722,278,500,667,556,833,722,778,667,778,722,667,
+        611,722,667,944,667,667,611,278,278,278,469,556,333,556,556,500,556,556,278,556,556,222,222,500,222,833,
+        556,556,556,556,333,500,278,556,500,722,500,500,500,334,260,334,584
+    };
+
+    private static readonly short[] HelveticaBold =
+    {
+        278,333,474,556,556,889,722,238,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,
+        333,333,584,584,584,611,975,722,722,722,722,667,611,778,722,278,556,722,611,833,722,778,667,778,722,667,
+        611,722,667,944,667,667,611,333,278,333,584,556,333,556,611,556,611,556,333,611,611,278,278,556,278,889,
+        611,611,611,611,389,556,333,611,556,778,556,556,500,389,280,389,584
+    };
+
+    /// <summary>Ancho del texto en em (las letras con tilde miden como la letra sin tilde).</summary>
+    internal static double HelveticaWidth(string text, bool bold)
+    {
+        var table = bold ? HelveticaBold : HelveticaRegular;
+        double total = 0;
+        foreach (char ch in text)
+        {
+            char c = ch;
+            if (c > 126)
+            {
+                string d = c.ToString().Normalize(NormalizationForm.FormD);
+                c = d.Length > 0 && d[0] <= 126 ? d[0] : 'o';
+            }
+            total += c >= 32 ? table[c - 32] : 0;
+        }
+        return total / 1000.0;
     }
 
     /// <summary>Texto para una fuente estándar con WinAnsiEncoding (cubre español y la mayoría de idiomas europeos).</summary>

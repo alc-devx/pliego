@@ -35,8 +35,10 @@ public partial class MainWindow
 
     private static readonly (string Name, Color Color)[] EditorColors =
     {
-        ("Negro", Color.FromRgb(0, 0, 0)), ("Azul", Color.FromRgb(20, 50, 160)),
-        ("Rojo", Color.FromRgb(190, 20, 20)), ("Gris", Color.FromRgb(90, 90, 90))
+        ("Negro", Color.FromRgb(0, 0, 0)), ("Gris oscuro", Color.FromRgb(64, 64, 64)), ("Gris", Color.FromRgb(118, 118, 118)),
+        ("Azul", Color.FromRgb(20, 50, 160)), ("Azul claro", Color.FromRgb(0, 112, 192)), ("Verde", Color.FromRgb(20, 120, 50)),
+        ("Rojo", Color.FromRgb(190, 20, 20)), ("Naranja", Color.FromRgb(214, 100, 0)), ("Violeta", Color.FromRgb(112, 48, 160)),
+        ("Blanco", Color.FromRgb(255, 255, 255))
     };
 
     private EditorState? _editor;
@@ -188,7 +190,7 @@ public partial class MainWindow
         foreach (var s in new[] { 8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 36, 48 }) sizeBox.Items.Add(s.ToString());
         sizeBox.Text = size.ToString("0.#", CultureInfo.InvariantCulture);
 
-        var colorBox = new ComboBox { Width = 82, Margin = new Thickness(4, 0, 0, 0), ToolTip = "Color" };
+        var colorBox = new ComboBox { Width = 96, Margin = new Thickness(4, 0, 0, 0), ToolTip = "Color" };
         bool known = EditorColors.Any(c => c.Color == color);
         if (!known) colorBox.Items.Add("Original");
         foreach (var (name, _) in EditorColors) colorBox.Items.Add(name);
@@ -212,6 +214,9 @@ public partial class MainWindow
         bar.Children.Add(cancel);
         if (hasBlock)
         {
+            var duplicate = new Button { Content = "Duplicar", Margin = new Thickness(4, 0, 0, 0), Padding = new Thickness(6, 1, 6, 1), Focusable = false, ToolTip = "Hacer una copia de este texto debajo (Ctrl+D)" };
+            duplicate.Click += (_, _) => DuplicateFromEditor();
+            bar.Children.Add(duplicate);
             var delete = new Button { Content = "Eliminar", Margin = new Thickness(4, 0, 0, 0), Padding = new Thickness(6, 1, 6, 1), Focusable = false };
             delete.Click += (_, _) => DeleteEditorBlock();
             bar.Children.Add(delete);
@@ -244,6 +249,7 @@ public partial class MainWindow
 
         boldButton.Click += (_, _) => ApplyEditorStyle();
         italicButton.Click += (_, _) => ApplyEditorStyle();
+        box.TextChanged += (_, _) => { if (_editor?.Box == box) SyncFormatRibbon(); };
         familyBox.SelectionChanged += (_, _) => ApplyEditorStyle();
         sizeBox.SelectionChanged += (_, _) => Dispatcher.BeginInvoke(ApplyEditorStyle);
         sizeBox.LostKeyboardFocus += (_, _) => ApplyEditorStyle();
@@ -262,6 +268,7 @@ public partial class MainWindow
         EditorLayer.Children.Add(state.Box);
         EditorLayer.Children.Add(state.Bar);
         ApplyEditorStyle();
+        ShowTextFormatRibbon(true);
         PositionEditor();
         Dispatcher.BeginInvoke(() =>
         {
@@ -315,6 +322,7 @@ public partial class MainWindow
         double spacing = e.Block is { } b ? b.LineSpacing * style.Size / b.FontSize : style.Size * 1.25;
         TextBlock.SetLineHeight(e.Box, Math.Max(1, spacing * scale));
         PositionEditor();
+        SyncFormatRibbon();
     }
 
     private void PositionEditor()
@@ -363,6 +371,7 @@ public partial class MainWindow
         EditorLayer.Children.Remove(_editor.Box);
         EditorLayer.Children.Remove(_editor.Bar);
         _editor = null;
+        ShowTextFormatRibbon(false);
     }
 
     private void CommitEditor()
@@ -451,6 +460,12 @@ public partial class MainWindow
         {
             e.ItalicButton.IsChecked = e.ItalicButton.IsChecked != true;
             ApplyEditorStyle();
+            args.Handled = true;
+            return true;
+        }
+        if (ctrl && key == Key.D)
+        {
+            DuplicateFromEditor();
             args.Handled = true;
             return true;
         }

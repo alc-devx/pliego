@@ -12,6 +12,31 @@ public partial class MainWindow
         ShellIntegration.EnsureRegistered();
         MenuPreview.IsEnabled = ShellIntegration.PreviewAvailable;
         MenuPreview.IsChecked = ShellIntegration.IsPreviewRegistered();
+        DefaultBanner.Visibility = !ShellIntegration.IsDefaultPdfApp() && Settings.Get("aviso-predeterminado") != "no"
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+    }
+
+    private void DefaultBannerYes_Click(object sender, RoutedEventArgs e)
+    {
+        DefaultBanner.Visibility = Visibility.Collapsed;
+        try
+        {
+            ShellIntegration.RegisterOpenWith();
+            ShellIntegration.OpenDefaultAppsSettings();
+            SetStatus("En la configuración de Windows, pulsa «Establecer como predeterminado» (o elige Pliego para «.pdf»).");
+        }
+        catch (Exception ex)
+        {
+            ShowError("No se pudo abrir la configuración.", ex);
+        }
+    }
+
+    private void DefaultBannerNo_Click(object sender, RoutedEventArgs e)
+    {
+        DefaultBanner.Visibility = Visibility.Collapsed;
+        Settings.Set("aviso-predeterminado", "no");
+        SetStatus("Vale. Si cambias de idea: Archivo → Integración con Windows → Abrir los PDF con Pliego.");
     }
 
     private void ExplorerPreview_Click(object sender, RoutedEventArgs e)
@@ -24,6 +49,8 @@ public partial class MainWindow
             MessageBox.Show(this, enable
                     ? "Listo. En el Explorador de archivos, activa el panel de vista previa (pestaña Vista → Panel de vista previa, o Alt+P) " +
                       "y selecciona un PDF. Las miniaturas aparecen en las vistas de iconos medianos o grandes.\n\n" +
+                      "También se ha activado «Mostrar controladores de vista previa en el panel de vista previa» (Opciones de carpeta → Ver); " +
+                      "sin ella el Explorador solo enseña una miniatura pequeña y borrosa.\n\n" +
                       "Si el Explorador estaba abierto, ciérralo y ábrelo de nuevo."
                     : "Vista previa desactivada. El Explorador volverá a usar lo que tuviera antes (por ejemplo, Edge o Acrobat).",
                 "Vista previa en el Explorador", MessageBoxButton.OK, MessageBoxImage.Information);
@@ -41,7 +68,8 @@ public partial class MainWindow
         {
             ShellIntegration.RegisterOpenWith();
             MessageBox.Show(this,
-                "Se abrirá la configuración de Windows. Busca «.pdf» (o Pliego en la lista de aplicaciones) y elige Pliego.\n\n" +
+                "Se abrirá la configuración de Windows con Pliego. Pulsa «Establecer como predeterminado» arriba " +
+                "(en Windows 10: busca «.pdf» y elige Pliego).\n\n" +
                 "Windows no permite que un programa se ponga solo como predeterminado: lo tienes que confirmar tú.",
                 "Abrir los PDF con Pliego", MessageBoxButton.OK, MessageBoxImage.Information);
             ShellIntegration.OpenDefaultAppsSettings();

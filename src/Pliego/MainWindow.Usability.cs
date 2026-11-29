@@ -118,32 +118,47 @@ public partial class MainWindow
     {
         if (_doc is null) return;
         CloseEditor(commit: true);
-        var dialog = new PrintDialog
-        {
-            UserPageRangeEnabled = true,
-            MinPage = 1,
-            MaxPage = (uint)_pages.Count,
-            PageRange = new PageRange(1, _pages.Count)
-        };
-        if (dialog.ShowDialog() != true) return;
-
-        int from = 1, to = _pages.Count;
-        if (dialog.PageRangeSelection == PageRangeSelection.UserPages)
-        {
-            from = Math.Clamp(dialog.PageRange.PageFrom, 1, _pages.Count);
-            to = Math.Clamp(dialog.PageRange.PageTo, from, _pages.Count);
-        }
-        var indices = Enumerable.Range(from - 1, to - from + 1).ToList();
-        var paper = new Size(dialog.PrintableAreaWidth, dialog.PrintableAreaHeight);
+        var choice = PrintWindow.Ask(this, _doc, _pages.Count, _currentPage);
+        if (choice is null) return;
 
         try
         {
             using (new WaitCursor())
             {
-                SetStatus($"Imprimiendo {indices.Count} páginas…");
-                dialog.PrintDocument(new PdfPaginator(_doc, indices, paper), _doc.DisplayName);
+                SetStatus($"Preparando {choice.Pages.Count} páginas para «{choice.PrinterName}»…");
+                using var server = new System.Printing.LocalPrintServer();
+                var queue = server.GetPrintQueues(new[] { System.Printing.EnumeratedPrintQueueTypes.Local, System.Printing.EnumeratedPrintQueueTypes.Connections })
+                                .FirstOrDefault(q => string.Equals(q.FullName, choice.PrinterName, StringComparison.OrdinalIgnoreCase))
+                            ?? throw new InvalidOperationException("La impresora «" + choice.PrinterName + "» ya no está disponible.");
+                var ticket = (queue.UserPrintTicket ?? queue.DefaultPrintTicket).Clone();
+                int copiesByDriver = 1;
+                try
+                {
+                    var caps = queue.GetPrintCapabilities(ticket);
+                    if (caps.MaxCopyCount is { } max && max >= choice.Copies) copiesByDriver = choice.Copies;
+                    if (choice.Grayscale && caps.OutputColorCapability.Contains(System.Printing.OutputColor.Grayscale))
+                        ticket.OutputColor = System.Printing.OutputColor.Grayscale;
+                    if (copiesByDriver > 1 && caps.CollationCapability.Contains(System.Printing.Collation.Collated))
+                        ticket.Collation = System.Printing.Collation.Collated;
+                }
+                catch (Exception ex)
+                {
+                    Logger.Error(ex, "No se pudieron leer las capacidades de la impresora");
+                }
+                ticket.CopyCount = copiesByDriver;
+                var dialog = new PrintDialog { PrintQueue = queue, PrintTicket = ticket };
+                var paper = new Size(dialog.PrintableAreaWidth, dialog.PrintableAreaHeight);
+
+                // Si el controlador no sabe hacer copias, se mandan las páginas repetidas
+                var pages = new List<int>();
+                int repeat = copiesByDriver == choice.Copies ? 1 : choice.Copies;
+                for (int c = 0; c < repeat; c++) pages.AddRange(choice.Pages);
+
+                dialog.PrintDocument(new PdfPaginator(_doc, pages, paper, choice.Grayscale, choice.FitToPaper), _doc.DisplayName);
             }
-            SetStatus($"Enviadas {indices.Count} páginas a la impresora.");
+            SetStatus(PrintWindow.IsVirtual(choice.PrinterName)
+                ? $"Enviadas {choice.Pages.Count} páginas a «{choice.PrinterName}»."
+                : $"Enviadas {choice.Pages.Count} páginas{(choice.Copies > 1 ? $" ({choice.Copies} copias)" : "")} a la impresora «{choice.PrinterName}».");
         }
         catch (Exception ex)
         {
@@ -156,12 +171,16 @@ public partial class MainWindow
     {
         private readonly PdfDocument _doc;
         private readonly IReadOnlyList<int> _pages;
+        private readonly bool _grayscale;
+        private readonly bool _fit;
         private Size _paper;
 
-        public PdfPaginator(PdfDocument doc, IReadOnlyList<int> pages, Size paper)
+        public PdfPaginator(PdfDocument doc, IReadOnlyList<int> pages, Size paper, bool grayscale = false, bool fit = true)
         {
             _doc = doc;
             _pages = pages;
+            _grayscale = grayscale;
+            _fit = fit;
             _paper = paper.Width > 0 && paper.Height > 0 ? paper : new Size(793.7, 1122.5); // A4 a 96 ppp
         }
 
@@ -172,8 +191,10 @@ public partial class MainWindow
 
         public override DocumentPage GetPage(int pageNumber)
         {
+            const double dpi = 300;
             int index = _pages[pageNumber];
-            var bitmap = _doc.RenderPageAtDpi(index, 300);
+            BitmapSource? bitmap = _doc.RenderPageAtDpi(index, dpi);
+            if (bitmap is not null && _grayscale) bitmap = new FormatConvertedBitmap(bitmap, PixelFormats.Gray8, null, 0);
             var visual = new DrawingVisual();
             using (var dc = visual.RenderOpen())
             {
@@ -182,7 +203,7 @@ public partial class MainWindow
                     double w = bitmap.PixelWidth, h = bitmap.PixelHeight;
                     bool rotate = (w > h) != (_paper.Width > _paper.Height);
                     double contentW = rotate ? h : w, contentH = rotate ? w : h;
-                    double scale = Math.Min(_paper.Width / contentW, _paper.Height / contentH);
+                    double scale = _fit ? Math.Min(_paper.Width / contentW, _paper.Height / contentH) : 96.0 / dpi;
                     double drawW = w * scale, drawH = h * scale;
                     double boxW = contentW * scale, boxH = contentH * scale;
                     double x = (_paper.Width - boxW) / 2, y = (_paper.Height - boxH) / 2;

@@ -28,7 +28,9 @@ public static class ShellIntegration
     public static bool IsPreviewRegistered()
     {
         using var key = Registry.CurrentUser.OpenSubKey($@"Software\Classes\CLSID\{PreviewClsid}\InprocServer32");
-        return key?.GetValue(null) is string path && string.Equals(path, ComHostPath, StringComparison.OrdinalIgnoreCase);
+        using var clsid = Registry.CurrentUser.OpenSubKey($@"Software\Classes\CLSID\{PreviewClsid}");
+        return key?.GetValue(null) is string path && string.Equals(path, ComHostPath, StringComparison.OrdinalIgnoreCase) &&
+               clsid?.GetValue("EnablePreviewHandler") is int enabled && enabled == 1;
     }
 
     /// <summary>Al arrancar: registra (o actualiza la ruta) salvo que el usuario la haya desactivado.</summary>
@@ -37,8 +39,10 @@ public static class ShellIntegration
         try
         {
             RegisterOpenWith();
-            if (!PreviewAvailable || File.Exists(OptOutFile) || IsPreviewRegistered()) return;
-            RegisterPreview();
+            NotifyShell();
+            if (!PreviewAvailable || File.Exists(OptOutFile)) return;
+            if (!IsPreviewRegistered()) RegisterPreview();
+            else if (EnsureHandlersFor(CurrentPdfProgId())) NotifyShell();
         }
         catch (Exception ex)
         {
@@ -53,6 +57,7 @@ public static class ShellIntegration
         {
             if (File.Exists(OptOutFile)) File.Delete(OptOutFile);
             RegisterPreview();
+            EnableExplorerPreviewHandlers();
         }
         else
         {
@@ -73,6 +78,10 @@ public static class ShellIntegration
             clsid.SetValue("AppID", PrevhostAppId);
             // .NET necesita algo más que el nivel de integridad "bajo" con el que prevhost arranca por defecto
             clsid.SetValue("DisableLowILProcessIsolation", 1, RegistryValueKind.DWord);
+            // Como la vista previa de PDF de Microsoft: habilitada y también para PDF descargados de internet
+            // (PDFium solo dibuja: no abre enlaces ni conecta a la red)
+            clsid.SetValue("EnablePreviewHandler", 1, RegistryValueKind.DWord);
+            clsid.SetValue("AutomaticallyPreviewUntrustedFiles", 1, RegistryValueKind.DWord);
             using var server = clsid.CreateSubKey("InprocServer32");
             server.SetValue(null, host);
             server.SetValue("ThreadingModel", "Apartment");
@@ -84,11 +93,12 @@ public static class ShellIntegration
             server.SetValue(null, host);
             server.SetValue("ThreadingModel", "Apartment");
         }
-        foreach (string root in new[] { @"Software\Classes\.pdf", @"Software\Classes\SystemFileAssociations\.pdf" })
+        foreach (string root in new[] { @"Software\Classes\.pdf", @"Software\Classes\SystemFileAssociations\.pdf", $@"Software\Classes\{ProgId}" })
         {
             using (var key = Registry.CurrentUser.CreateSubKey($@"{root}\ShellEx\{PreviewHandlerKey}")) key.SetValue(null, PreviewClsid);
             using (var key = Registry.CurrentUser.CreateSubKey($@"{root}\ShellEx\{ThumbnailHandlerKey}")) key.SetValue(null, ThumbnailClsid);
         }
+        EnsureHandlersFor(CurrentPdfProgId());
         using (var list = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\PreviewHandlers"))
             list.SetValue(PreviewClsid, "Pliego - vista previa de PDF");
         NotifyShell();
@@ -98,14 +108,107 @@ public static class ShellIntegration
     {
         Registry.CurrentUser.DeleteSubKeyTree($@"Software\Classes\CLSID\{PreviewClsid}", false);
         Registry.CurrentUser.DeleteSubKeyTree($@"Software\Classes\CLSID\{ThumbnailClsid}", false);
-        foreach (string root in new[] { @"Software\Classes\.pdf", @"Software\Classes\SystemFileAssociations\.pdf" })
+        var roots = new List<string> { @"Software\Classes\.pdf", @"Software\Classes\SystemFileAssociations\.pdf", $@"Software\Classes\{ProgId}" };
+        roots.AddRange(OverriddenProgIds().Select(id => $@"Software\Classes\{id}"));
+        foreach (string root in roots)
         {
             DeleteIfOurs($@"{root}\ShellEx\{PreviewHandlerKey}", PreviewClsid);
             DeleteIfOurs($@"{root}\ShellEx\{ThumbnailHandlerKey}", ThumbnailClsid);
         }
+        foreach (string id in OverriddenProgIds()) DeleteIfEmpty($@"Software\Classes\{id}\ShellEx", $@"Software\Classes\{id}");
+        Settings.Set("vista-previa-progids", "");
         using (var list = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\PreviewHandlers", true))
             list?.DeleteValue(PreviewClsid, false);
         NotifyShell();
+    }
+
+    /// <summary>
+    /// ¿Está activada en el Explorador la opción «Mostrar controladores de vista previa en el panel de vista previa»?
+    /// Si no, el panel solo enseña una miniatura (pequeña y borrosa) en vez de la vista previa de verdad.
+    /// </summary>
+    public static bool ExplorerPreviewHandlersEnabled()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced");
+            return key?.GetValue("ShowPreviewHandlers") is not int value || value != 0;
+        }
+        catch (Exception)
+        {
+            return true;
+        }
+    }
+
+    /// <summary>Activa esa opción (lo mismo que marcarla en Opciones de carpeta → Ver).</summary>
+    public static void EnableExplorerPreviewHandlers()
+    {
+        using var key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced");
+        if (key.GetValue("ShowPreviewHandlers") is int value && value == 0)
+        {
+            key.SetValue("ShowPreviewHandlers", 1, RegistryValueKind.DWord);
+            NotifyShell();
+        }
+    }
+
+    /// <summary>Programa con el que se abren ahora los PDF (su ProgID), según la elección del usuario.</summary>
+    public static string? CurrentPdfProgId()
+    {
+        const string exts = @"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.pdf";
+        try
+        {
+            // Windows 11 reciente guarda la elección en UserChoiceLatest; la clave UserChoice puede quedarse antigua
+            using (var latest = Registry.CurrentUser.OpenSubKey(exts + @"\UserChoiceLatest\ProgId"))
+                if (latest?.GetValue("ProgId") is string id && id.Length > 0) return id;
+            using var key = Registry.CurrentUser.OpenSubKey(exts + @"\UserChoice");
+            return key?.GetValue("ProgId") as string;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    private static IEnumerable<string> OverriddenProgIds() =>
+        (Settings.Get("vista-previa-progids") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries);
+
+    /// <summary>
+    /// El Explorador usa primero la vista previa del programa predeterminado (Edge, Acrobat…): si ese programa trae
+    /// la suya, la de Pliego no se vería. Se indica, solo para este usuario, que para ese tipo use la de Pliego.
+    /// Al desactivar la vista previa (o desinstalar) se quita y vuelve la del otro programa.
+    /// Devuelve true si ha cambiado algo.
+    /// </summary>
+    private static bool EnsureHandlersFor(string? progId)
+    {
+        if (string.IsNullOrWhiteSpace(progId) || progId.Equals(ProgId, StringComparison.OrdinalIgnoreCase) ||
+            progId.IndexOfAny(new[] { '\\', '/' }) >= 0 && !progId.StartsWith("Applications\\", StringComparison.OrdinalIgnoreCase))
+            return false;
+        bool changed = false;
+        foreach (var (handler, clsid) in new[] { (PreviewHandlerKey, PreviewClsid), (ThumbnailHandlerKey, ThumbnailClsid) })
+        {
+            string path = $@"Software\Classes\{progId}\ShellEx\{handler}";
+            using var key = Registry.CurrentUser.CreateSubKey(path);
+            if (key.GetValue(null) is string current && current.Equals(clsid, StringComparison.OrdinalIgnoreCase)) continue;
+            key.SetValue(null, clsid);
+            changed = true;
+        }
+        var list = OverriddenProgIds().ToList();
+        if (!list.Contains(progId, StringComparer.OrdinalIgnoreCase))
+        {
+            list.Add(progId);
+            Settings.Set("vista-previa-progids", string.Join(";", list));
+        }
+        return changed;
+    }
+
+    /// <summary>Quita las claves vacías que se crearon solo para la vista previa (no toca nada con contenido).</summary>
+    private static void DeleteIfEmpty(params string[] paths)
+    {
+        foreach (string path in paths)
+        {
+            using (var key = Registry.CurrentUser.OpenSubKey(path))
+                if (key is null || key.SubKeyCount > 0 || key.ValueCount > 0) return;
+            Registry.CurrentUser.DeleteSubKey(path, false);
+        }
     }
 
     private static void DeleteIfOurs(string path, string clsid)
@@ -133,15 +236,24 @@ public static class ShellIntegration
         }
         using (var open = Registry.CurrentUser.CreateSubKey(@"Software\Classes\.pdf\OpenWithProgids"))
             open.SetValue(ProgId, Array.Empty<byte>(), RegistryValueKind.None);
-        using (var caps = Registry.CurrentUser.CreateSubKey(@"Software\Pliego\Capabilities"))
+        if (MachineRegistered)
         {
-            caps.SetValue("ApplicationName", "Pliego");
-            caps.SetValue("ApplicationDescription", "Ver, editar y firmar PDF");
-            using var assoc = caps.CreateSubKey("FileAssociations");
-            assoc.SetValue(".pdf", ProgId);
+            // El instalador ya registró Pliego para todos los usuarios: no duplicarlo en Aplicaciones predeterminadas
+            using (var registered = Registry.CurrentUser.OpenSubKey(@"Software\RegisteredApplications", true))
+                registered?.DeleteValue("Pliego", false);
         }
-        using (var registered = Registry.CurrentUser.CreateSubKey(@"Software\RegisteredApplications"))
-            registered.SetValue("Pliego", @"Software\Pliego\Capabilities");
+        else
+        {
+            using (var caps = Registry.CurrentUser.CreateSubKey(@"Software\Pliego\Capabilities"))
+            {
+                caps.SetValue("ApplicationName", "Pliego");
+                caps.SetValue("ApplicationDescription", "Ver, editar y firmar PDF");
+                using var assoc = caps.CreateSubKey("FileAssociations");
+                assoc.SetValue(".pdf", ProgId);
+            }
+            using (var registered = Registry.CurrentUser.CreateSubKey(@"Software\RegisteredApplications"))
+                registered.SetValue("Pliego", @"Software\Pliego\Capabilities");
+        }
         using (var app = Registry.CurrentUser.CreateSubKey(@"Software\Classes\Applications\Pliego.exe"))
         {
             app.SetValue("FriendlyAppName", "Pliego");
@@ -151,12 +263,44 @@ public static class ShellIntegration
         }
     }
 
+    /// <summary>¿Lo registró el instalador para todo el equipo?</summary>
+    public static bool MachineRegistered
+    {
+        get
+        {
+            try
+            {
+                using var key = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\RegisteredApplications");
+                return key?.GetValue("Pliego") is string;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+    }
+
+    /// <summary>¿Se abren ya los PDF con Pliego al hacer doble clic?</summary>
+    public static bool IsDefaultPdfApp()
+    {
+        try
+        {
+            return CurrentPdfProgId() is string id &&
+                   (id.Equals(ProgId, StringComparison.OrdinalIgnoreCase) || id.Contains("Pliego", StringComparison.OrdinalIgnoreCase));
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
     /// <summary>Abre la configuración de Windows para elegir Pliego como programa de los PDF.</summary>
     public static void OpenDefaultAppsSettings()
     {
         try
         {
-            Process.Start(new ProcessStartInfo("ms-settings:defaultapps?registeredAppUser=Pliego") { UseShellExecute = true });
+            string scope = MachineRegistered ? "registeredAppMachine" : "registeredAppUser";
+            Process.Start(new ProcessStartInfo($"ms-settings:defaultapps?{scope}=Pliego") { UseShellExecute = true });
         }
         catch
         {

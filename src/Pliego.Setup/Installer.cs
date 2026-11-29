@@ -63,6 +63,11 @@ internal static class Installer
 
     public static void Install(bool desktopShortcut, Action<int, string> progress, CancellationToken cancel)
     {
+        Install(desktopShortcut, progress, cancel, registerShell: true);
+    }
+
+    public static void Install(bool desktopShortcut, Action<int, string> progress, CancellationToken cancel, bool registerShell)
+    {
         progress(2, "Comprobando el sistema…");
         string problem = CheckSystem();
         if (problem != null) throw new InvalidOperationException(problem);
@@ -126,7 +131,181 @@ internal static class Installer
             key.SetValue("EstimatedSize", (int)(DirectorySize(InstallDir) / 1024), RegistryValueKind.DWord);
             key.SetValue("InstallDate", DateTime.Now.ToString("yyyyMMdd"));
         }
+        if (registerShell)
+        {
+            progress(97, "Añadiendo Pliego a «Abrir con» y a la vista previa del Explorador…");
+            try
+            {
+                RegisterMachine();
+            }
+            catch (Exception)
+            {
+                // Pliego lo vuelve a registrar para el usuario al abrirse
+            }
+        }
         progress(100, "Pliego está instalado.");
+    }
+
+    // ------------------------------------------------------------------ integración con Windows (todos los usuarios)
+
+    private const string ProgId = "Pliego.PDF";
+    private const string PreviewClsid = "{ec86a08a-62ac-4cfb-9c5b-4d9568b3846c}";
+    private const string ThumbnailClsid = "{2871c3f5-4e93-4f9e-b1a7-b829dbbb1f53}";
+    private const string PreviewHandlerKey = "{8895b1c6-b41f-4c1c-a562-0d564250836f}";
+    private const string ThumbnailHandlerKey = "{e357fccd-a995-4576-b01f-234630154e96}";
+    private const string PrevhostAppId = "{6d2b5079-2f0b-48dd-ab7f-97cec514d30b}";
+    private const string ContextVerb = @"SOFTWARE\Classes\SystemFileAssociations\.pdf\shell\Pliego";
+
+    private static string ComHost => Path.Combine(InstallDir, "preview", "Pliego.Preview.comhost.dll");
+
+    /// <summary>
+    /// Registra Pliego para todos los usuarios: «Abrir con», Aplicaciones predeterminadas, la opción
+    /// «Abrir con Pliego» del clic derecho, Ejecutar (Win+R → pliego) y la vista previa / miniaturas.
+    /// </summary>
+    private static void RegisterMachine()
+    {
+        string exe = AppExe;
+        string open = $"\"{exe}\" \"%1\"";
+        var lm = Registry.LocalMachine;
+        using (var prog = lm.CreateSubKey($@"SOFTWARE\Classes\{ProgId}"))
+        {
+            prog.SetValue(null, "Documento PDF");
+            prog.SetValue("FriendlyTypeName", "Documento PDF");
+            using (var icon = prog.CreateSubKey("DefaultIcon")) icon.SetValue(null, $"\"{exe}\",0");
+            using (var command = prog.CreateSubKey(@"shell\open\command")) command.SetValue(null, open);
+        }
+        using (var list = lm.CreateSubKey(@"SOFTWARE\Classes\.pdf\OpenWithProgids"))
+            list.SetValue(ProgId, new byte[0], RegistryValueKind.None);
+        using (var app = lm.CreateSubKey(@"SOFTWARE\Classes\Applications\Pliego.exe"))
+        {
+            app.SetValue("FriendlyAppName", "Pliego");
+            using (var icon = app.CreateSubKey("DefaultIcon")) icon.SetValue(null, $"\"{exe}\",0");
+            using (var types = app.CreateSubKey("SupportedTypes")) types.SetValue(".pdf", "");
+            using (var command = app.CreateSubKey(@"shell\open\command")) command.SetValue(null, open);
+        }
+        using (var caps = lm.CreateSubKey(@"SOFTWARE\Pliego\Capabilities"))
+        {
+            caps.SetValue("ApplicationName", "Pliego");
+            caps.SetValue("ApplicationDescription", "Ver, editar y firmar PDF");
+            caps.SetValue("ApplicationIcon", $"\"{exe}\",0");
+            using (var assoc = caps.CreateSubKey("FileAssociations")) assoc.SetValue(".pdf", ProgId);
+        }
+        using (var registered = lm.CreateSubKey(@"SOFTWARE\RegisteredApplications"))
+            registered.SetValue("Pliego", @"SOFTWARE\Pliego\Capabilities");
+        using (var path = lm.CreateSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\Pliego.exe"))
+        {
+            path.SetValue(null, exe);
+            path.SetValue("Path", InstallDir);
+        }
+        using (var verb = lm.CreateSubKey(ContextVerb))
+        {
+            verb.SetValue(null, "Abrir con Pliego");
+            verb.SetValue("Icon", $"\"{exe}\",0");
+            using (var command = verb.CreateSubKey("command")) command.SetValue(null, open);
+        }
+
+        if (File.Exists(ComHost))
+        {
+            using (var clsid = lm.CreateSubKey($@"SOFTWARE\Classes\CLSID\{PreviewClsid}"))
+            {
+                clsid.SetValue(null, "Pliego - vista previa de PDF");
+                clsid.SetValue("DisplayName", "Pliego - vista previa de PDF");
+                clsid.SetValue("AppID", PrevhostAppId);
+                clsid.SetValue("DisableLowILProcessIsolation", 1, RegistryValueKind.DWord);
+                clsid.SetValue("EnablePreviewHandler", 1, RegistryValueKind.DWord);
+                clsid.SetValue("AutomaticallyPreviewUntrustedFiles", 1, RegistryValueKind.DWord);
+                using var server = clsid.CreateSubKey("InprocServer32");
+                server.SetValue(null, ComHost);
+                server.SetValue("ThreadingModel", "Apartment");
+            }
+            using (var clsid = lm.CreateSubKey($@"SOFTWARE\Classes\CLSID\{ThumbnailClsid}"))
+            {
+                clsid.SetValue(null, "Pliego - miniaturas de PDF");
+                using var server = clsid.CreateSubKey("InprocServer32");
+                server.SetValue(null, ComHost);
+                server.SetValue("ThreadingModel", "Apartment");
+            }
+            foreach (string root in new[] { @"SOFTWARE\Classes\.pdf", @"SOFTWARE\Classes\SystemFileAssociations\.pdf", $@"SOFTWARE\Classes\{ProgId}" })
+            {
+                foreach (var (handler, clsid, backup) in new[]
+                         {
+                             (PreviewHandlerKey, PreviewClsid, "PreviewHandlerAnterior"),
+                             (ThumbnailHandlerKey, ThumbnailClsid, "ThumbnailAnterior")
+                         })
+                {
+                    using var key = lm.CreateSubKey($@"{root}\ShellEx\{handler}");
+                    // Se guarda la vista previa que hubiera (p. ej. la de Edge) para devolverla al desinstalar
+                    if (root.EndsWith(@"\.pdf", StringComparison.Ordinal) && root.Contains("SystemFileAssociations") == false &&
+                        key.GetValue(null) is string previous && !string.Equals(previous, clsid, StringComparison.OrdinalIgnoreCase))
+                        using (var store = lm.CreateSubKey(@"SOFTWARE\Pliego")) store.SetValue(backup, previous);
+                    key.SetValue(null, clsid);
+                }
+            }
+            using (var handlers = lm.CreateSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\PreviewHandlers"))
+                handlers.SetValue(PreviewClsid, "Pliego - vista previa de PDF");
+        }
+        NotifyShell();
+    }
+
+    private static void UnregisterMachine()
+    {
+        var lm = Registry.LocalMachine;
+        foreach (string clsid in new[] { PreviewClsid, ThumbnailClsid })
+            lm.DeleteSubKeyTree($@"SOFTWARE\Classes\CLSID\{clsid}", false);
+        string previousPreview = null, previousThumbnail = null;
+        using (var store = lm.OpenSubKey(@"SOFTWARE\Pliego"))
+        {
+            previousPreview = store?.GetValue("PreviewHandlerAnterior") as string;
+            previousThumbnail = store?.GetValue("ThumbnailAnterior") as string;
+        }
+        foreach (string root in new[] { @"SOFTWARE\Classes\.pdf", @"SOFTWARE\Classes\SystemFileAssociations\.pdf", $@"SOFTWARE\Classes\{ProgId}" })
+            foreach (var (handler, clsid, previous) in new[]
+                     {
+                         (PreviewHandlerKey, PreviewClsid, previousPreview),
+                         (ThumbnailHandlerKey, ThumbnailClsid, previousThumbnail)
+                     })
+            {
+                string path = $@"{root}\ShellEx\{handler}";
+                using (var key = lm.OpenSubKey(path, true))
+                {
+                    if (!(key?.GetValue(null) is string value) || !string.Equals(value, clsid, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    // En .pdf se devuelve la vista previa que había antes (la de Edge, Acrobat…)
+                    if (root == @"SOFTWARE\Classes\.pdf" && previous != null)
+                    {
+                        key.SetValue(null, previous);
+                        continue;
+                    }
+                }
+                lm.DeleteSubKeyTree(path, false);
+            }
+        using (var handlers = lm.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\PreviewHandlers", true))
+            handlers?.DeleteValue(PreviewClsid, false);
+        using (var list = lm.OpenSubKey(@"SOFTWARE\Classes\.pdf\OpenWithProgids", true))
+            list?.DeleteValue(ProgId, false);
+        using (var registered = lm.OpenSubKey(@"SOFTWARE\RegisteredApplications", true))
+            registered?.DeleteValue("Pliego", false);
+        lm.DeleteSubKeyTree($@"SOFTWARE\Classes\{ProgId}", false);
+        lm.DeleteSubKeyTree(@"SOFTWARE\Classes\Applications\Pliego.exe", false);
+        lm.DeleteSubKeyTree(@"SOFTWARE\Pliego", false);
+        lm.DeleteSubKeyTree(@"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\Pliego.exe", false);
+        lm.DeleteSubKeyTree(ContextVerb, false);
+        NotifyShell();
+    }
+
+    [System.Runtime.InteropServices.DllImport("shell32.dll")]
+    private static extern void SHChangeNotify(int eventId, uint flags, IntPtr item1, IntPtr item2);
+
+    private static void NotifyShell() => SHChangeNotify(0x08000000 /* SHCNE_ASSOCCHANGED */, 0, IntPtr.Zero, IntPtr.Zero);
+
+    /// <summary>
+    /// Windows no deja que un programa se ponga solo como predeterminado: se abre la página de Pliego en
+    /// Configuración → Aplicaciones predeterminadas, donde basta con pulsar «Establecer como predeterminado».
+    /// Se abre como el usuario normal (a través del Explorador), no como administrador.
+    /// </summary>
+    public static void OpenDefaultAppsAsUser()
+    {
+        Process.Start(new ProcessStartInfo("explorer.exe", "\"ms-settings:defaultapps?registeredAppMachine=Pliego\"") { UseShellExecute = false });
     }
 
     private static void InstallRuntime(Action<int, string> progress, CancellationToken cancel)
@@ -175,6 +354,14 @@ internal static class Installer
         StopPreviewHosts();
         progress(25, "Quitando la integración con el Explorador…");
         RemoveUserIntegration();
+        try
+        {
+            UnregisterMachine();
+        }
+        catch (Exception)
+        {
+            // lo que quede no molesta: apunta a archivos que ya no existen
+        }
         progress(45, "Quitando los accesos directos…");
         TryDelete(StartMenuShortcut);
         TryDelete(DesktopShortcut);
@@ -214,6 +401,35 @@ internal static class Installer
             }
         using (var list = cu.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\PreviewHandlers", true))
             list?.DeleteValue(clsids[0], false);
+        // Pliego también se pone como vista previa del programa predeterminado (Edge, Acrobat…): se devuelve la suya
+        try
+        {
+            using var classes = cu.OpenSubKey(@"Software\Classes");
+            foreach (string name in classes?.GetSubKeyNames() ?? new string[0])
+            {
+                string shellEx = $@"Software\Classes\{name}\ShellEx";
+                bool touched = false;
+                foreach (string handler in new[] { "{8895b1c6-b41f-4c1c-a562-0d564250836f}", "{e357fccd-a995-4576-b01f-234630154e96}" })
+                {
+                    using (var key = cu.OpenSubKey($@"{shellEx}\{handler}"))
+                        if (!(key?.GetValue(null) is string value) || !clsids.Contains(value, StringComparer.OrdinalIgnoreCase))
+                            continue;
+                    cu.DeleteSubKeyTree($@"{shellEx}\{handler}", false);
+                    touched = true;
+                }
+                if (!touched) continue;
+                foreach (string path in new[] { shellEx, $@"Software\Classes\{name}" })
+                {
+                    using (var key = cu.OpenSubKey(path))
+                        if (key == null || key.SubKeyCount > 0 || key.ValueCount > 0) break;
+                    cu.DeleteSubKey(path, false);
+                }
+            }
+        }
+        catch (Exception)
+        {
+            // no es grave: apunta a una DLL que ya no existe y el Explorador lo ignora
+        }
         using (var open = cu.OpenSubKey(@"Software\Classes\.pdf\OpenWithProgids", true))
             open?.DeleteValue("Pliego.PDF", false);
         using (var registered = cu.OpenSubKey(@"Software\RegisteredApplications", true))

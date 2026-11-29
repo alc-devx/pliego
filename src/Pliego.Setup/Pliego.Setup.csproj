@@ -17,7 +17,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <PlatformTarget>AnyCPU</PlatformTarget>
     <Prefer32Bit>false</Prefer32Bit>
-    <Version>0.8.0</Version>
+    <Version>0.9.0</Version>
     <Product>Pliego</Product>
     <Company>Pliego</Company>
     <Description>Instalador de Pliego</Description>
