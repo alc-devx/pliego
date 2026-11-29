@@ -28,11 +28,15 @@ function Api($metodo, $ruta, $cuerpo = $null) {
     return Invoke-RestMethod -Method $metodo -Uri $url -Headers $cabeceras -Body $json -ContentType "application/json; charset=utf-8"
 }
 
-function Commit($tag) {
-    $sha = git -C $raiz rev-list -n 1 $tag 2>$null
-    if ($LASTEXITCODE -ne 0) { return $null }
-    return $sha
+# Comandos de git sin que un aviso por la salida de error pare el script
+function GitSeguro([string[]]$argumentos) {
+    $antes = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try { $salida = & git.exe -C $raiz @argumentos 2>$null; if ($LASTEXITCODE -ne 0) { return $null }; return "$salida".Trim() }
+    finally { $ErrorActionPreference = $antes }
 }
+
+function Commit($tag) { return GitSeguro @("rev-list", "-n", "1", $tag) }
 
 $lista = @(
     @{ Tag = "v0.6.0"; Carpeta = "v0.6_2026-11-28_2305"; Titulo = "Pliego 0.6"; Base = "dc25935";
@@ -58,7 +62,7 @@ foreach ($v in $lista) {
         $instalador = Join-Path $raiz "instalador\PliegoSetup.exe"
         $app = Join-Path $raiz "publish\app"
         $notas = Join-Path $raiz "selftest\notas_092.md"
-        if (Test-Path $notas) { $v.Texto = Get-Content $notas -Raw -Encoding UTF8 }
+        if (Test-Path $notas) { $v.Texto = [IO.File]::ReadAllText($notas, [Text.Encoding]::UTF8) }  # texto simple (Get-Content añade propiedades que GitHub rechaza)
     }
     if (-not (Test-Path $app) -and -not (Test-Path $instalador)) { Log "SALTADA $($v.Tag): no están sus archivos"; continue }
     try {
@@ -67,8 +71,8 @@ foreach ($v in $lista) {
         if (-not $release) {
             $cuerpo = @{ tag_name = $v.Tag; name = $v.Titulo; body = $v.Texto; draft = $false; prerelease = $false }
             if (-not (Commit $v.Tag)) {
-                $base = if ($v.Base) { git -C $raiz rev-parse $v.Base } else { git -C $raiz rev-parse HEAD }
-                $cuerpo.target_commitish = "$base".Trim()
+                $base = if ($v.Base) { GitSeguro @("rev-parse", $v.Base) } else { GitSeguro @("rev-parse", "HEAD") }
+                $cuerpo.target_commitish = $base
             }
             $release = Api POST "/releases" $cuerpo
             Log "CREADA $($v.Tag)"
@@ -91,7 +95,8 @@ foreach ($v in $lista) {
         }
     } catch {
         $ok = $false
-        Log "ERROR $($v.Tag): $($_.Exception.Message)"
+        $detalle = if ($_.ErrorDetails) { " " + $_.ErrorDetails.Message } else { "" }
+        Log "ERROR $($v.Tag): $($_.Exception.Message)$detalle"
     }
 }
 if ($ok) { Log "RELEASES_OK" } else { Log "RELEASES_CON_ERRORES" }
