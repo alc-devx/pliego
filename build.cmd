@@ -10,12 +10,7 @@ if not exist "%DOTNET%" set "DOTNET=dotnet"
 echo [%date% %time%] Compilando... > build.log
 rem El Explorador puede tener cargada la vista previa: se cierra para poder sustituirla
 taskkill /f /im prevhost.exe >nul 2>&1
-taskkill /f /fi "MODULES eq Pliego.Preview.dll" /fi "IMAGENAME ne explorer.exe" >nul 2>&1
-"%DOTNET%" build "src\Pliego.Preview\Pliego.Preview.csproj" -c Debug -nologo -v:minimal >> build.log 2>&1
-if errorlevel 1 (
-  echo BUILD_FAILED >> build.log
-  exit /b 1
-)
+taskkill /f /fi "MODULES eq PliegoPreview.dll" /fi "IMAGENAME ne explorer.exe" >nul 2>&1
 "%DOTNET%" build "src\Pliego\Pliego.csproj" -c Debug -nologo -v:minimal >> build.log 2>&1
 if errorlevel 1 (
   echo BUILD_FAILED >> build.log

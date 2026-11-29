@@ -17,13 +17,20 @@
     <AssemblyName>Pliego</AssemblyName>
     <RootNamespace>Pliego</RootNamespace>
     <Product>Pliego</Product>
-    <Version>0.9.1</Version>
+    <Version>0.9.2</Version>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>pliego.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>
     <Resource Include="logo.png" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Vista previa y miniaturas del Explorador: componente nativo (sin .NET) que usa el pdfium.dll de Pliego.
+         Código en src\Pliego.PreviewNative (se compila con build.sh) -->
+    <None Include="..\Pliego.PreviewNative\compilado\PliegoPreview.dll" Link="preview\PliegoPreview.dll"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

@@ -4,7 +4,7 @@ Editor de PDF de escritorio para **Windows 10 y 11**: ver, organizar, editar, co
 con certificado digital** (FNMT, DNIe, certificados de empresa). Hecho en C# con WPF (.NET 10) y PDFium,
 el motor PDF de Chrome. *(El nombre es provisional.)*
 
-Versión actual: **0.9.1** · Historial: ver la tabla de versiones al final.
+Versión actual: **0.9.2** · Cada versión, con su instalador, está en **Releases** de GitHub.
 
 ## Instalar
 
@@ -28,7 +28,7 @@ Al no estar firmado con un certificado de editor, Windows SmartScreen puede avis
 - Imprimir (Ctrl+P) con ventana propia: impresoras, páginas (1-3, 5…), copias, blanco y negro, ajustar al papel
   y vista previa. Avisa si el servicio de impresión de Windows está parado y permite activarlo.
 - Exportar páginas como imágenes, documentos recientes.
-- **Word, Excel y PowerPoint a PDF** con el Office del equipo (o LibreOffice). En Excel cada hoja se ajusta al
+- **Convertir un Word, Excel o PowerPoint en PDF** (menú Archivo) con el Office del equipo (o LibreOffice), para enviarlo como PDF sin abrir Office. En Excel cada hoja se ajusta al
   ancho de la página (y en horizontal si es ancha), para que no se corten las columnas. También arrastrando el archivo.
 
 **Editar**
@@ -50,6 +50,8 @@ Al no estar firmado con un certificado de editor, Windows SmartScreen puede avis
 - Resaltar, subrayar y tachar texto; notas adhesivas; rectángulos, círculos y dibujo a mano, con color.
   Son anotaciones PDF estándar: se ven en cualquier lector.
 - Rellenar formularios PDF (texto, casillas, listas; Tab pasa al siguiente campo).
+- **Rellenar como en papel** (pestaña Firmar), para PDF que no son formularios: marcar casillas con ✓ o ✗,
+  rellenar círculos (●), poner la fecha de hoy y escribir donde se haga clic. Las marcas quedan en la página.
 
 **Firmar**
 - Firma manuscrita (dibujada o desde imagen).
@@ -63,6 +65,8 @@ Al no estar firmado con un certificado de editor, Windows SmartScreen puede avis
 **Windows**
 - Vista previa de PDF en el panel del Explorador (Alt+P), con zoom (Ctrl + rueda, + / −, doble clic),
   y miniaturas de la primera página. Funciona aunque otro programa (Edge, Brave, Acrobat…) abra los PDF.
+  Es un componente **nativo** (C, 26 KB): no carga .NET dentro del Explorador y el PDF se abre y se dibuja en un
+  hilo aparte, así que el Explorador nunca se queda esperando.
 - «Abrir con Pliego» y aparece en Aplicaciones predeterminadas.
 - Interfaz tipo cinta con iconos; botones para agrandar la interfaz.
 
@@ -72,9 +76,12 @@ Requisitos: Windows 10/11 x64 y el SDK de .NET 10 (`winget install Microsoft.Dot
 
 | Script | Qué hace | Resultado |
 |---|---|---|
-| `build.cmd` | Compila y pasa las ~85 pruebas automáticas | `build.log`, `selftest\report.txt` |
+| `build.cmd` | Compila y pasa las ~120 pruebas automáticas | `build.log`, `selftest\report.txt` |
 | `run.cmd` | Abre la versión compilada | |
 | `make_installer.cmd` | Genera el instalador | `instalador\PliegoSetup.exe`, `installer.log` |
+| `git_nueva_version.cmd` | Guarda la versión en Git (etiqueta) y la sube a GitHub | `git.log`, `git_subir.log` |
+| `subir_versiones_github.cmd` | Publica cada versión en *Releases* con su instalador | `releases.log` |
+| `src/Pliego.PreviewNative/build.sh` | Compila la vista previa nativa (Linux o WSL, con clang + lld) | `compilado\PliegoPreview.dll` |
 
 ## Estructura
 
@@ -84,7 +91,8 @@ src/Pliego/            Aplicación (WPF)
   Pdf/Low/             Lector propio de la estructura PDF (necesario para firmar sin reescribir)
   MainWindow.*         Ventana: cinta, edición, selección, comentarios, formularios, deshacer…
   Diagnostics/         Pruebas automáticas (Pliego.exe --selftest <carpeta>)
-src/Pliego.Preview/    Vista previa y miniaturas del Explorador (servidor COM)
+src/Pliego.PreviewNative/  Vista previa y miniaturas del Explorador (C nativo, servidor COM) y su prueba
+  compilado/           PliegoPreview.dll y prueba_vista.exe ya compilados (los copia el proyecto de Pliego)
 src/Pliego.Setup/      Instalador (.NET Framework 4.8, funciona en cualquier Windows 10/11)
 ```
 
@@ -92,7 +100,8 @@ src/Pliego.Setup/      Instalador (.NET Framework 4.8, funciona en cualquier Win
 
 | Versión | Fecha | Novedades |
 |---|---|---|
-| 0.9.1 | 29/11/2026 | Vista previa del Explorador rehecha (ventana nativa: ya no deja colgado el Explorador), editar una palabra conservando su formato exacto, duplicar tal cual, Word/Excel/PowerPoint a PDF, sello que se adapta al tamaño |
+| 0.9.2 | 29/11/2026 | Vista previa del Explorador **nativa** (el Explorador ya no se queda pensando), rellenar como en papel (✓ ✗ ● y fecha), conversión de Office solo en el menú Archivo, versiones publicadas en Releases |
+| 0.9.1 | 29/11/2026 | Editar una palabra conservando su formato exacto, duplicar tal cual, Word/Excel/PowerPoint a PDF, sello que se adapta al tamaño |
 | 0.9 | 29/11/2026 | Sello de firma nuevo, pestaña Formato de texto, duplicar texto, zoom escrito a mano, ventana de imprimir propia, vista previa con zoom, instalador con «Abrir con» y predeterminado |
 | 0.8 | 29/11/2026 | Comentarios, tablas, números de página, marca de agua, interfaz más grande, instalador, logo |
 | 0.7 | 29/11/2026 | Interfaz tipo cinta, formularios, vista previa del Explorador, filtro de certificados |

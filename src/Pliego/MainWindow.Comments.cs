@@ -69,6 +69,52 @@ public partial class MainWindow
     private void Ellipse_Click(object sender, RoutedEventArgs e) =>
         StartTool(ClickMode.Ellipse, "Círculo: arrastra para dibujarlo.");
 
+    // ------------------------------------------------------------------ rellenar como en papel (pestaña Firmar)
+
+    private void MarkCheck_Click(object sender, RoutedEventArgs e) =>
+        StartTool(ClickMode.MarkCheck, "Marcar ✓: haz clic en el centro de cada casilla. Esc para terminar.");
+
+    private void MarkCross_Click(object sender, RoutedEventArgs e) =>
+        StartTool(ClickMode.MarkCross, "Marcar ✗: haz clic en el centro de cada casilla. Esc para terminar.");
+
+    private void MarkDot_Click(object sender, RoutedEventArgs e) =>
+        StartTool(ClickMode.MarkDot, "Punto: haz clic en el centro de cada círculo. Esc para terminar.");
+
+    private void MarkDate_Click(object sender, RoutedEventArgs e) =>
+        StartTool(ClickMode.MarkDate, $"Fecha: haz clic donde empiece «{DateTime.Now:dd/MM/yyyy}».");
+
+    private double MarkSize => MarkSizeBox.SelectedItem is ComboBoxItem { Tag: string tag } &&
+                               double.TryParse(tag, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double size)
+        ? size : 11;
+
+    /// <summary>Marca (✓ ✗ ●) centrada donde se hace clic, o la fecha de hoy. Las marcas siguen activas para marcar varias casillas.</summary>
+    private void AddMarkAt(PageItem page, ClickMode mode, double fx, double fy)
+    {
+        if (_doc is null) return;
+        var color = MarkupColorBox.SelectedItem is ComboBoxItem { Tag: string hex } && hex.Length == 7
+            ? (Color)ColorConverter.ConvertFromString(hex)
+            : Color.FromRgb(0x10, 0x10, 0x10);
+        PushUndo();
+        Guard("No se pudo poner la marca.", () =>
+        {
+            if (mode == ClickMode.MarkDate)
+            {
+                SetClickMode(DefaultMode, string.Empty);
+                double size = MarkSize;
+                // El clic marca el centro de la línea: el texto empieza ahí y queda centrado en altura
+                _doc.AddText(page.Index, fx, Math.Max(0, fy - size * 0.5 / page.HeightPt), DateTime.Now.ToString("dd/MM/yyyy"),
+                    (float)size, FontChoice.Sans, false, color.R, color.G, color.B);
+                RefreshPage(page.Index);
+                SetStatus("Fecha puesta. Ctrl+Z para deshacer; con «Seleccionar» puedes moverla.");
+                return;
+            }
+            var kind = mode switch { ClickMode.MarkCheck => MarkKind.Check, ClickMode.MarkCross => MarkKind.Cross, _ => MarkKind.Dot };
+            _doc.AddMark(page.Index, fx, fy, kind, MarkSize, color);
+            RefreshPage(page.Index);
+            SetStatus("Marcada. Sigue haciendo clic en otras casillas, Ctrl+Z para deshacer la última, Esc para terminar.");
+        });
+    }
+
     private void Ink_Click(object sender, RoutedEventArgs e) =>
         StartTool(ClickMode.Ink, "Dibujo a mano: dibuja con el ratón (o el lápiz). Esc para terminar.");
 

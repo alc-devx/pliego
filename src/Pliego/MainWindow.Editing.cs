@@ -14,7 +14,8 @@ public partial class MainWindow
     private enum ClickMode
     {
         None, Select, EditText, AddText, PlaceImage, PlaceHandwriting, PlaceDigitalSignature,
-        PlaceTable, Highlight, Underline, StrikeOut, Note, Rectangle, Ellipse, Ink
+        PlaceTable, Highlight, Underline, StrikeOut, Note, Rectangle, Ellipse, Ink,
+        MarkCheck, MarkCross, MarkDot, MarkDate
     }
 
     private ClickMode _clickMode = ClickMode.None;
@@ -119,6 +120,10 @@ public partial class MainWindow
 
             case ClickMode.Ink:
                 StartInk(page, element, fx, fy);
+                break;
+
+            case ClickMode.MarkCheck or ClickMode.MarkCross or ClickMode.MarkDot or ClickMode.MarkDate:
+                AddMarkAt(page, _clickMode, fx, fy);
                 break;
 
             case var mode when IsDragMode(mode):

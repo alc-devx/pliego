@@ -11,11 +11,30 @@ public partial class MainWindow
         ApplyUiScale(Settings.GetDouble("escala", 1));
         ShellIntegration.EnsureRegistered();
         MenuPreview.IsEnabled = ShellIntegration.PreviewAvailable;
-        MenuPreview.IsChecked = ShellIntegration.IsPreviewRegistered();
+        RefreshShellMenu();
         DefaultBanner.Visibility = !ShellIntegration.IsDefaultPdfApp() && Settings.Get("aviso-predeterminado") != "no"
             ? Visibility.Visible
             : Visibility.Collapsed;
+        // Al volver de la configuración de Windows se comprueba otra vez si ya es el predeterminado
+        Activated += (_, _) =>
+        {
+            RefreshShellMenu();
+            if (ShellIntegration.IsDefaultPdfApp()) DefaultBanner.Visibility = Visibility.Collapsed;
+        };
     }
+
+    /// <summary>Las marcas del menú Integración con Windows reflejan cómo está Windows ahora mismo.</summary>
+    private void RefreshShellMenu()
+    {
+        MenuPreview.IsChecked = ShellIntegration.IsPreviewRegistered();
+        bool isDefault = ShellIntegration.IsDefaultPdfApp();
+        MenuDefault.IsChecked = isDefault;
+        MenuDefault.Header = isDefault
+            ? "Pliego abre los PDF (es el predeterminado)"
+            : "Abrir los PDF con Pliego (predeterminado)…";
+    }
+
+    private void ShellMenu_Opened(object sender, RoutedEventArgs e) => RefreshShellMenu();
 
     private void DefaultBannerYes_Click(object sender, RoutedEventArgs e)
     {
@@ -64,8 +83,16 @@ public partial class MainWindow
 
     private void DefaultApp_Click(object sender, RoutedEventArgs e)
     {
+        RefreshShellMenu();
         try
         {
+            if (ShellIntegration.IsDefaultPdfApp())
+            {
+                MessageBox.Show(this, "Pliego ya es el programa predeterminado: los PDF se abren con Pliego al hacer doble clic.\n\n" +
+                                      "Para cambiarlo, ve a Configuración → Aplicaciones → Aplicaciones predeterminadas.",
+                    "Abrir los PDF con Pliego", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
             ShellIntegration.RegisterOpenWith();
             MessageBox.Show(this,
                 "Se abrirá la configuración de Windows con Pliego. Pulsa «Establecer como predeterminado» arriba " +

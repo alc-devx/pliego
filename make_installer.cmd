@@ -12,8 +12,6 @@ if exist publish rmdir /s /q publish
 
 "%DOTNET%" publish "src\Pliego\Pliego.csproj" -c Release -o "publish\app" -nologo -v:minimal >> installer.log 2>&1
 if errorlevel 1 goto fail
-"%DOTNET%" publish "src\Pliego.Preview\Pliego.Preview.csproj" -c Release -o "publish\app\preview" -nologo -v:minimal >> installer.log 2>&1
-if errorlevel 1 goto fail
 del /q "publish\app\*.pdb" "publish\app\preview\*.pdb" >nul 2>&1
 
 powershell -NoProfile -ExecutionPolicy Bypass -Command "Add-Type -AssemblyName System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::CreateFromDirectory('%~dp0publish\app', '%~dp0publish\payload.zip')" >> installer.log 2>&1

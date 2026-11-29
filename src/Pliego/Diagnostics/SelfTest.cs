@@ -152,6 +152,7 @@ internal static class SelfTest
             RunPreviewTests(outputFolder, (n, ok, d) => Check(n, ok, d));
             RunFormTests(outputFolder, (n, ok, d) => Check(n, ok, d));
             RunCommentAndTableTests(outputFolder, (n, ok, d) => Check(n, ok, d));
+            RunMarkTests(outputFolder, (n, ok, d) => Check(n, ok, d));
             RunInputParsingTests((n, ok, d) => Check(n, ok, d));
             RunOfficeTest(outputFolder, (n, ok, d) => Check(n, ok, d), text => report.AppendLine("INFO  " + text));
             try
@@ -581,117 +582,46 @@ internal static class SelfTest
     private static extern bool DeleteObject(IntPtr handle);
 
     /// <summary>
-    /// Componente del Explorador (miniaturas y vista previa): se carga como lo haría Windows, pero sin registrarlo,
-    /// y se pide la miniatura de un PDF de prueba.
+    /// Componente nativo del Explorador (vista previa y miniaturas). Se prueba con prueba_vista.exe, que lo carga
+    /// como lo hace Windows (COM) y mide cuánto espera el Explorador en cada llamada. Las capturas quedan en
+    /// selftest\vista_previa para revisarlas.
     /// </summary>
     private static void RunPreviewTests(string folder, Action<string, bool, string> check)
     {
-        string dir = Path.Combine(AppContext.BaseDirectory, "preview");
-        string dll = Path.Combine(dir, "Pliego.Preview.dll");
-        bool files = File.Exists(dll) && File.Exists(Path.Combine(dir, "Pliego.Preview.comhost.dll")) &&
-                     File.Exists(Path.Combine(dir, "pdfium.dll")) && File.Exists(Path.Combine(dir, "Pliego.Preview.runtimeconfig.json"));
-        check("componente de vista previa del Explorador", files, dir);
+        string dll = ShellIntegration.ComHostPath;
+        bool files = File.Exists(dll) && File.Exists(Path.Combine(AppContext.BaseDirectory, "pdfium.dll"));
+        check("componente nativo de vista previa del Explorador", files, dll);
         if (!files) return;
-
-        var context = new System.Runtime.Loader.AssemblyLoadContext("vista-previa", isCollectible: false);
-        var assembly = context.LoadFromAssemblyPath(dll);
-        var type = assembly.GetType("Pliego.Preview.PdfThumbnailProvider")!;
-        object provider = Activator.CreateInstance(type)!;
-        byte[] pdf = File.ReadAllBytes(Path.Combine(folder, "muestra.pdf"));
-        CreateStreamOnHGlobal(IntPtr.Zero, true, out var stream);
-        stream.Write(pdf, pdf.Length, IntPtr.Zero);
-        stream.Seek(0, 0, IntPtr.Zero);
-        type.GetMethod("Initialize", new[] { typeof(System.Runtime.InteropServices.ComTypes.IStream), typeof(uint) })!
-            .Invoke(provider, new object[] { stream, 0u });
-        var args = new object?[] { 256u, IntPtr.Zero, 0u };
-        type.GetMethod("GetThumbnail")!.Invoke(provider, args);
-        IntPtr hbitmap = (IntPtr)args[1]!;
-        BitmapSource? thumb = null;
-        if (hbitmap != IntPtr.Zero)
+        string repo = Path.GetDirectoryName(Path.GetFullPath(folder).TrimEnd('\\'))!;
+        string tester = Path.Combine(repo, "src", "Pliego.PreviewNative", "compilado", "prueba_vista.exe");
+        if (!File.Exists(tester))
         {
-            thumb = System.Windows.Interop.Imaging.CreateBitmapSourceFromHBitmap(hbitmap, IntPtr.Zero, Int32Rect.Empty,
-                BitmapSizeOptions.FromEmptyOptions());
-            DeleteObject(hbitmap);
+            check("prueba de la vista previa nativa", false, "falta " + tester);
+            return;
         }
-        int ink = thumb is null ? 0 : InkIn(thumb, 0, 0, 1, 1);
-        check("miniatura de PDF para el Explorador", thumb is not null && Math.Max(thumb.PixelWidth, thumb.PixelHeight) == 256 && ink > 200,
-            $"{thumb?.PixelWidth}x{thumb?.PixelHeight} tinta={ink}");
-
-        // Un archivo que no es PDF no debe tumbar el Explorador: tiene que dar un error controlado
-        var bad = Activator.CreateInstance(type)!;
-        CreateStreamOnHGlobal(IntPtr.Zero, true, out var badStream);
-        var junk = System.Text.Encoding.ASCII.GetBytes("esto no es un pdf");
-        badStream.Write(junk, junk.Length, IntPtr.Zero);
-        badStream.Seek(0, 0, IntPtr.Zero);
-        type.GetMethod("Initialize", new[] { typeof(System.Runtime.InteropServices.ComTypes.IStream), typeof(uint) })!
-            .Invoke(bad, new object[] { badStream, 0u });
-        bool controlled;
-        try
+        string shots = Path.Combine(folder, "vista_previa");
+        Directory.CreateDirectory(shots);
+        var pdfs = new[] { "muestra.pdf", "tabla.pdf", "formulario.pdf", "comentarios.pdf", "firmado1.pdf" }
+            .Select(name => Path.Combine(folder, name)).Where(File.Exists).ToList();
+        var start = new System.Diagnostics.ProcessStartInfo(tester)
         {
-            type.GetMethod("GetThumbnail")!.Invoke(bad, new object?[] { 256u, IntPtr.Zero, 0u });
-            controlled = false;
-        }
-        catch (System.Reflection.TargetInvocationException ex) when (ex.InnerException is InvalidDataException or System.Runtime.InteropServices.COMException)
-        {
-            controlled = true;
-        }
-        check("miniatura de un archivo dañado (error controlado)", controlled, "");
-
-        // La vista previa (ventana nativa): DoPreview tiene que volver enseguida y el PDF cargarse en segundo plano
-        var handlerType = assembly.GetType("Pliego.Preview.PdfPreviewHandler")!;
-        object handler = Activator.CreateInstance(handlerType)!;
-        CreateStreamOnHGlobal(IntPtr.Zero, true, out var previewStream);
-        previewStream.Write(pdf, pdf.Length, IntPtr.Zero);
-        previewStream.Seek(0, 0, IntPtr.Zero);
-        handlerType.GetMethod("Initialize", new[] { typeof(System.Runtime.InteropServices.ComTypes.IStream), typeof(uint) })!
-            .Invoke(handler, new object[] { previewStream, 0u });
-        var host = new Window
-        {
-            Width = 420, Height = 560, Left = -3000, Top = -3000, ShowInTaskbar = false,
-            WindowStyle = WindowStyle.None, ShowActivated = false
+            UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true
         };
-        host.Show();
-        IntPtr hostHandle = new System.Windows.Interop.WindowInteropHelper(host).Handle;
-        var rectType = assembly.GetType("Pliego.Preview.RECT")!;
-        object rect = Activator.CreateInstance(rectType)!;
-        rectType.GetField("Right")!.SetValue(rect, 420);
-        rectType.GetField("Bottom")!.SetValue(rect, 560);
-        var watch = System.Diagnostics.Stopwatch.StartNew();
-        bool loaded = false;
-        string previewError = "";
-        long doPreviewMs = -1;
-        try
+        start.ArgumentList.Add(dll);
+        start.ArgumentList.Add(shots);
+        foreach (string pdf in pdfs) start.ArgumentList.Add(pdf);
+        using var process = System.Diagnostics.Process.Start(start)!;
+        string output = process.StandardOutput.ReadToEnd();
+        bool finished = process.WaitForExit(60000);
+        File.WriteAllText(Path.Combine(shots, "resultado.txt"), output);
+        foreach (string raw in output.Split('\n'))
         {
-            handlerType.GetMethod("SetWindow")!.Invoke(handler, new object[] { hostHandle, rect });
-            handlerType.GetMethod("DoPreview")!.Invoke(handler, null);
-            doPreviewMs = watch.ElapsedMilliseconds;
-            var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
-            var deadline = DateTime.Now.AddSeconds(6);
-            while (DateTime.Now < deadline)
-            {
-                var frame = new System.Windows.Threading.DispatcherFrame();
-                host.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(() => frame.Continue = false));
-                System.Windows.Threading.Dispatcher.PushFrame(frame);
-                object? window = handlerType.GetField("_window", flags)!.GetValue(handler);
-                if (window?.GetType().GetField("_document", flags)!.GetValue(window) is not null)
-                {
-                    loaded = true;
-                    break;
-                }
-                Thread.Sleep(20);
-            }
-            handlerType.GetMethod("Unload")!.Invoke(handler, null);
+            string line = raw.TrimEnd('\r');
+            if (line.StartsWith("PASS ", StringComparison.Ordinal) || line.StartsWith("FAIL ", StringComparison.Ordinal))
+                check("vista previa nativa: " + line[5..], line.StartsWith("PASS", StringComparison.Ordinal), "");
         }
-        catch (Exception ex)
-        {
-            previewError = ex.InnerException?.Message ?? ex.Message;
-        }
-        finally
-        {
-            host.Close();
-        }
-        check("vista previa del Explorador sin bloquear", loaded && doPreviewMs is >= 0 and < 1000 && previewError.Length == 0,
-            $"DoPreview={doPreviewMs} ms cargado={loaded} {previewError}");
+        check("vista previa nativa: todas las pruebas", finished && process.ExitCode == 0 && output.Contains("TODO OK"),
+            $"salida={(finished ? process.ExitCode : -1)} pdfs={pdfs.Count}");
     }
 
     /// <summary>Clasificación de certificados (persona, representante, sello, caducado, sin clave) y lista de los del equipo.</summary>
@@ -983,6 +913,36 @@ internal static class SelfTest
         var got = doc.GetImageObjects(2).OrderBy(i => Math.Abs(i.Bounds.X - 0.2) + Math.Abs(i.Bounds.Y - 0.2)).First().Bounds;
         check("estirar imagen en página girada", Close(got, want), $"{got}");
         doc.RotatePages(new[] { 2 }, -1);
+    }
+
+    /// <summary>«Rellenar como en papel»: marcas ✓ ✗ ● y fecha en un PDF que no es formulario; se guardan en la página.</summary>
+    private static void RunMarkTests(string folder, Action<string, bool, string> check)
+    {
+        string path = Path.Combine(folder, "marcas.pdf");
+        File.Copy(Path.Combine(folder, "muestra.pdf"), path, true);
+        var spots = new (MarkKind? Kind, double X)[] { (MarkKind.Check, 0.15), (MarkKind.Cross, 0.30), (MarkKind.Dot, 0.45), (null, 0.60) };
+        using (var doc = PdfDocument.Open(path))
+        {
+            var before = doc.RenderPage(0, 595, 842)!;
+            foreach (var (kind, x) in spots)
+            {
+                if (kind is { } k) doc.AddMark(0, x, 0.93, k, 11, System.Windows.Media.Color.FromRgb(16, 16, 16));
+                else doc.AddText(0, x, 0.93 - 5.5 / 842, DateTime.Now.ToString("dd/MM/yyyy"), 11, FontChoice.Sans, false);
+            }
+            var after = doc.RenderPage(0, 595, 842)!;
+            foreach (var (kind, x) in spots)
+            {
+                double half = kind is null ? 0.12 : 0.02;
+                int inkBefore = InkIn(before, x - 0.02, 0.915, x + half, 0.945);
+                int inkAfter = InkIn(after, x - 0.02, 0.915, x + half, 0.945);
+                check($"rellenar: {(kind?.ToString() ?? "fecha")} dibujada en su sitio", inkAfter > inkBefore + 25, $"tinta {inkBefore}→{inkAfter}");
+            }
+            doc.Save(Path.Combine(folder, "marcas_guardado.pdf"));
+        }
+        using var reopened = PdfDocument.Open(Path.Combine(folder, "marcas_guardado.pdf"));
+        var page = reopened.RenderPage(0, 595, 842)!;
+        int ink = InkIn(page, 0.13, 0.915, 0.47, 0.945);
+        check("rellenar: las marcas siguen tras guardar y abrir", ink > 100, $"tinta={ink}");
     }
 
     private static int InkIn(BitmapSource bitmap, double x0, double y0, double x1, double y1)

@@ -20,7 +20,8 @@ public static class ShellIntegration
     private static string OptOutFile => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Pliego", "sin-vista-previa.txt");
 
-    public static string ComHostPath => Path.Combine(AppContext.BaseDirectory, "preview", "Pliego.Preview.comhost.dll");
+    /// <summary>Componente nativo de vista previa y miniaturas (no carga .NET dentro del Explorador).</summary>
+    public static string ComHostPath => Path.Combine(AppContext.BaseDirectory, "preview", "PliegoPreview.dll");
 
     public static bool PreviewAvailable => File.Exists(ComHostPath);
 
@@ -76,7 +77,7 @@ public static class ShellIntegration
             clsid.SetValue(null, "Pliego - vista previa de PDF");
             clsid.SetValue("DisplayName", "Pliego - vista previa de PDF");
             clsid.SetValue("AppID", PrevhostAppId);
-            // .NET necesita algo más que el nivel de integridad "bajo" con el que prevhost arranca por defecto
+            // Así el Explorador también puede darle la ruta del archivo (no solo los bytes)
             clsid.SetValue("DisableLowILProcessIsolation", 1, RegistryValueKind.DWord);
             // Como la vista previa de PDF de Microsoft: habilitada y también para PDF descargados de internet
             // (PDFium solo dibuja: no abre enlaces ni conecta a la red)
@@ -164,6 +165,9 @@ public static class ShellIntegration
                 if (key?.GetValue("ProgId") is string id && id.Length > 0) ids.Add(id);
             using (var latest = Registry.CurrentUser.OpenSubKey(exts + @"\UserChoiceLatest\ProgId"))
                 if (latest?.GetValue("ProgId") is string id && id.Length > 0 && !ids.Contains(id, StringComparer.OrdinalIgnoreCase)) ids.Add(id);
+            // El que Windows usa de verdad (tiene en cuenta UserChoiceLatest, directivas, etc.)
+            if (AssocQuery(AssocStrProgId) is { Length: > 0 } effective && !ids.Contains(effective, StringComparer.OrdinalIgnoreCase))
+                ids.Add(effective);
         }
         catch (Exception)
         {
@@ -284,12 +288,40 @@ public static class ShellIntegration
         }
     }
 
-    /// <summary>¿Se abren ya los PDF con Pliego al hacer doble clic?</summary>
+    private const int AssocStrExecutable = 2, AssocStrProgId = 20;
+
+    [DllImport("shlwapi.dll", CharSet = CharSet.Unicode)]
+    private static extern int AssocQueryStringW(int flags, int str, string assoc, string? extra, System.Text.StringBuilder? output, ref uint size);
+
+    /// <summary>Lo que Windows usa de verdad para abrir un .pdf (el mismo cálculo que el doble clic).</summary>
+    private static string? AssocQuery(int what)
+    {
+        try
+        {
+            uint size = 1024;
+            var output = new System.Text.StringBuilder((int)size);
+            return AssocQueryStringW(0, what, ".pdf", what == AssocStrExecutable ? "open" : null, output, ref size) == 0
+                ? output.ToString()
+                : null;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// ¿Se abren ya los PDF con Pliego al hacer doble clic? Se pregunta a Windows qué programa abriría un .pdf:
+    /// en Windows 11 la elección guardada en «UserChoice» puede no ser la que vale (manda «UserChoiceLatest»).
+    /// </summary>
     public static bool IsDefaultPdfApp()
     {
         try
         {
-            return CurrentPdfProgIds().Any(id => id.Contains("Pliego", StringComparison.OrdinalIgnoreCase));
+            string? exe = AssocQuery(AssocStrExecutable);
+            if (exe is not null)
+                return string.Equals(Path.GetFileName(exe), "Pliego.exe", StringComparison.OrdinalIgnoreCase);
+            return AssocQuery(AssocStrProgId)?.Contains("Pliego", StringComparison.OrdinalIgnoreCase) == true;
         }
         catch (Exception)
         {
