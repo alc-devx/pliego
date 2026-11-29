@@ -1,5 +1,3 @@
-using System.Drawing;
-using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
 
@@ -38,7 +36,20 @@ public sealed class PdfThumbnailProvider : IThumbnailProvider, IInitializeWithSt
         double scale = cx / Math.Max(size.Width, size.Height);
         int w = Math.Max(1, (int)Math.Round(size.Width * scale));
         int h = Math.Max(1, (int)Math.Round(size.Height * scale));
-        using var bitmap = document.Render(0, w, h) ?? throw new COMException("No se pudo dibujar", unchecked((int)0x80004005));
-        phbmp = bitmap.GetHbitmap();
+        var image = document.Render(0, w, h) ?? throw new COMException("No se pudo dibujar", unchecked((int)0x80004005));
+
+        // Mapa de bits de Windows (DIB) con los píxeles de la página
+        var header = new Native.BITMAPINFOHEADER
+        {
+            biSize = Marshal.SizeOf<Native.BITMAPINFOHEADER>(),
+            biWidth = image.Width,
+            biHeight = -image.Height,
+            biPlanes = 1,
+            biBitCount = 32
+        };
+        IntPtr bitmap = Native.CreateDIBSection(IntPtr.Zero, ref header, Native.DIB_RGB_COLORS, out IntPtr bits, IntPtr.Zero, 0);
+        if (bitmap == IntPtr.Zero || bits == IntPtr.Zero) throw new COMException("Sin memoria", unchecked((int)0x8007000E));
+        Marshal.Copy(image.Pixels, 0, bits, image.Pixels.Length);
+        phbmp = bitmap;
     }
 }

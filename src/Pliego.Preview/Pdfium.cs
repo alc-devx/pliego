@@ -1,9 +1,13 @@
-using System.Drawing;
-using System.Drawing.Imaging;
 using System.Reflection;
 using System.Runtime.InteropServices;
 
 namespace Pliego.Preview;
+
+/// <summary>Tamaño de una página en puntos.</summary>
+internal readonly record struct PageSize(double Width, double Height);
+
+/// <summary>Página dibujada: píxeles BGRA de arriba abajo.</summary>
+internal sealed record PageImage(byte[] Pixels, int Width, int Height);
 
 /// <summary>Lo mínimo de PDFium para dibujar páginas (vista previa y miniaturas).</summary>
 internal static class Pdfium
@@ -74,11 +78,11 @@ internal static class Pdfium
                         : "No se puede leer este PDF.");
                 }
                 PageCount = FPDF_GetPageCount(_doc);
-                Sizes = new SizeF[PageCount];
+                Sizes = new PageSize[PageCount];
                 for (int i = 0; i < PageCount; i++)
                 {
                     FPDF_GetPageSizeByIndex(_doc, i, out double w, out double h);
-                    Sizes[i] = new SizeF((float)w, (float)h);
+                    Sizes[i] = new PageSize(w, h);
                 }
             }
         }
@@ -86,14 +90,15 @@ internal static class Pdfium
         public int PageCount { get; }
 
         /// <summary>Tamaño de cada página en puntos (1/72 de pulgada), ya girada.</summary>
-        public SizeF[] Sizes { get; }
+        public PageSize[] Sizes { get; }
 
-        public Bitmap? Render(int index, int width, int height)
+        /// <summary>Dibuja la página en una imagen BGRA de arriba abajo (stride = ancho × 4). Null si no se puede.</summary>
+        public PageImage? Render(int index, int width, int height)
         {
             if (width <= 0 || height <= 0 || width * (long)height > 60_000_000) return null;
             lock (Sync)
             {
-                if (_doc == IntPtr.Zero) return null;
+                if (_doc == IntPtr.Zero || index < 0 || index >= PageCount) return null;
                 IntPtr page = FPDF_LoadPage(_doc, index);
                 if (page == IntPtr.Zero) return null;
                 IntPtr bitmap = FPDFBitmap_Create(width, height, 0);
@@ -103,23 +108,11 @@ internal static class Pdfium
                     FPDFBitmap_FillRect(bitmap, 0, 0, width, height, 0xFFFFFFFF);
                     FPDF_RenderPageBitmap(bitmap, page, 0, 0, width, height, 0, FPDF_ANNOT);
                     int stride = FPDFBitmap_GetStride(bitmap);
-                    var result = new Bitmap(width, height, PixelFormat.Format32bppRgb);
-                    var data = result.LockBits(new Rectangle(0, 0, width, height), ImageLockMode.WriteOnly, PixelFormat.Format32bppRgb);
-                    try
-                    {
-                        IntPtr src = FPDFBitmap_GetBuffer(bitmap);
-                        var row = new byte[width * 4];
-                        for (int y = 0; y < height; y++)
-                        {
-                            Marshal.Copy(src + y * stride, row, 0, row.Length);
-                            Marshal.Copy(row, 0, data.Scan0 + y * data.Stride, row.Length);
-                        }
-                    }
-                    finally
-                    {
-                        result.UnlockBits(data);
-                    }
-                    return result;
+                    var pixels = new byte[width * 4 * height];
+                    IntPtr src = FPDFBitmap_GetBuffer(bitmap);
+                    for (int y = 0; y < height; y++)
+                        Marshal.Copy(src + y * stride, pixels, y * width * 4, width * 4);
+                    return new PageImage(pixels, width, height);
                 }
                 finally
                 {

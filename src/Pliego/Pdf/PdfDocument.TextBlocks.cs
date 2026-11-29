@@ -44,7 +44,16 @@ public sealed class TextBlockInfo
 
     /// <summary>True si el texto extraído no es legible (fuente sin mapa Unicode).</summary>
     public bool Unreadable { get; init; }
+
+    /// <summary>Qué objeto de la página escribe cada trozo de <see cref="Text"/> (para editar sin perder el formato).</summary>
+    public IReadOnlyList<TextSpan> Spans { get; init; } = Array.Empty<TextSpan>();
+
+    /// <summary>Letras disponibles en cada fuente de la página (por nombre de fuente del PDF).</summary>
+    public IReadOnlyDictionary<string, HashSet<char>> CharsByFont { get; init; } = new Dictionary<string, HashSet<char>>();
 }
+
+/// <summary>Trozo del texto de un bloque escrito por un único objeto de la página (misma fuente, tamaño y color).</summary>
+public sealed record TextSpan(int ObjectIndex, int Start, int Length, int Line, string FontName, bool Horizontal);
 
 /// <summary>Cómo escribir un bloque de texto: se recoloca en líneas dentro de <see cref="Width"/>.</summary>
 public sealed record TextLayout(
@@ -90,6 +99,7 @@ public sealed partial class PdfDocument
         public double L, R, Baseline, Size;
         public double X;            // origen (no el borde del glifo) del primer trozo
         public string Text = "";
+        public readonly List<(Piece Piece, int Start, int Length)> Spans = new();
         public Piece Main => Pieces.OrderByDescending(p => p.Text.Length).First();
     }
 
@@ -231,15 +241,25 @@ public sealed partial class PdfDocument
             line.Baseline = main.Y;
             var text = new System.Text.StringBuilder();
             Piece? previous = null;
+            var starts = new List<(Piece, int)>();
             foreach (var p in line.Pieces)
             {
                 if (previous is not null && p.L - previous.R > 0.15 * line.Size &&
                     !previous.Text.EndsWith(' ') && !p.Text.StartsWith(' '))
                     text.Append(' ');
+                starts.Add((p, text.Length));
                 text.Append(p.Text);
                 previous = p;
             }
-            line.Text = text.ToString().Replace("\r", " ").Replace("\n", " ").Trim();
+            string raw = text.ToString().Replace("\r", " ").Replace("\n", " ");
+            line.Text = raw.Trim();
+            int lead = raw.Length - raw.TrimStart().Length;
+            foreach (var (p, start) in starts)
+            {
+                int from = Math.Max(0, start - lead);
+                int to = Math.Min(line.Text.Length, start - lead + p.Text.Length);
+                if (to > from) line.Spans.Add((p, from, to - from));
+            }
         }
         return lines;
     }
@@ -307,14 +327,24 @@ public sealed partial class PdfDocument
 
         // Texto: une líneas; si una línea acaba en guion, se une sin espacio
         var text = new System.Text.StringBuilder();
+        var spans = new List<TextSpan>();
         for (int i = 0; i < lines.Count; i++)
         {
             string t = lines[i].Text;
             if (i > 0)
             {
-                if (text.Length > 0 && text[^1] == '-' && t.Length > 0 && char.IsLower(t[0])) text.Length--;
+                if (text.Length > 0 && text[^1] == '-' && t.Length > 0 && char.IsLower(t[0]))
+                {
+                    text.Length--;
+                    // el guion era el final del último trozo de la línea anterior
+                    if (spans.Count > 0 && spans[^1].Start + spans[^1].Length > text.Length)
+                        spans[^1] = spans[^1] with { Length = Math.Max(0, text.Length - spans[^1].Start) };
+                }
                 else text.Append(' ');
             }
+            int offset = text.Length;
+            foreach (var (piece, start, length) in lines[i].Spans)
+                spans.Add(new TextSpan(piece.Index, offset + start, length, i, piece.FontName, piece.Axis));
             text.Append(t);
         }
 
@@ -393,7 +423,9 @@ public sealed partial class PdfDocument
             OriginalChars = charsByFont.GetValueOrDefault(main.FontName) ?? new HashSet<char>(),
             MainObjectIndex = main.Index,
             InstalledFamily = FontResolver.FindInstalledFamily(main.FontName),
-            Unreadable = IsUnreadable(text.ToString())
+            Unreadable = IsUnreadable(text.ToString()),
+            Spans = spans.Where(sp => sp.Length > 0).ToList(),
+            CharsByFont = charsByFont
         };
     }
 

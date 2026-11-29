@@ -4,7 +4,7 @@ Editor de PDF de escritorio para **Windows 10 y 11**: ver, organizar, editar, co
 con certificado digital** (FNMT, DNIe, certificados de empresa). Hecho en C# con WPF (.NET 10) y PDFium,
 el motor PDF de Chrome. *(El nombre es provisional.)*
 
-Versión actual: **0.9** · Historial: ver la tabla de versiones al final.
+Versión actual: **0.9.1** · Historial: ver la tabla de versiones al final.
 
 ## Instalar
 
@@ -28,13 +28,18 @@ Al no estar firmado con un certificado de editor, Windows SmartScreen puede avis
 - Imprimir (Ctrl+P) con ventana propia: impresoras, páginas (1-3, 5…), copias, blanco y negro, ajustar al papel
   y vista previa. Avisa si el servicio de impresión de Windows está parado y permite activarlo.
 - Exportar páginas como imágenes, documentos recientes.
+- **Word, Excel y PowerPoint a PDF** con el Office del equipo (o LibreOffice). En Excel cada hoja se ajusta al
+  ancho de la página (y en horizontal si es ancha), para que no se corten las columnas. También arrastrando el archivo.
 
 **Editar**
 - Editar el texto como en un procesador de textos: detecta párrafos, alineación, negrita y cursiva y
   recoloca las líneas. Usa la fuente original del PDF siempre que puede (como Acrobat).
 - Pestaña **Formato de texto** al editar (como en Word): fuente, tamaño, negrita, cursiva, colores, alineación.
   Al pasar el ratón por un texto se ve qué fuente y tamaño tiene.
-- **Duplicar texto** (Ctrl+D o clic derecho): copia con la misma fuente justo debajo.
+- **Editar como Acrobat**: si cambias una palabra, una cifra o una fecha, solo se toca ese trozo y conserva
+  exactamente su fuente, tamaño, color y posición.
+- **Duplicar tal cual** (Ctrl+D o clic derecho): copia exacta de un texto (con sus negritas y colores) o de todo
+  lo seleccionado, lista para moverla.
 - Añadir texto, **tablas** (las celdas se escriben como en una hoja de cálculo), **números de página**
   y **marca de agua**.
 - Imágenes: mover, 8 tiradores, tamaño exacto en cm o %, girar, voltear, recortar, reemplazar, duplicar,
@@ -87,6 +92,7 @@ src/Pliego.Setup/      Instalador (.NET Framework 4.8, funciona en cualquier Win
 
 | Versión | Fecha | Novedades |
 |---|---|---|
+| 0.9.1 | 29/11/2026 | Vista previa del Explorador rehecha (ventana nativa: ya no deja colgado el Explorador), editar una palabra conservando su formato exacto, duplicar tal cual, Word/Excel/PowerPoint a PDF, sello que se adapta al tamaño |
 | 0.9 | 29/11/2026 | Sello de firma nuevo, pestaña Formato de texto, duplicar texto, zoom escrito a mano, ventana de imprimir propia, vista previa con zoom, instalador con «Abrir con» y predeterminado |
 | 0.8 | 29/11/2026 | Comentarios, tablas, números de página, marca de agua, interfaz más grande, instalador, logo |
 | 0.7 | 29/11/2026 | Interfaz tipo cinta, formularios, vista previa del Explorador, filtro de certificados |

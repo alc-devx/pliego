@@ -433,18 +433,6 @@ public static class PdfSigner
             RoundedRect(content, 0.45, 0.45, width - 0.9, height - 0.9, radius);
             content.Append($"W n {SealViolet} rg 0 {F(height - 2.6)} {F(width)} 2.6 re f Q\n");
 
-            double sealR = Math.Min(height * 0.30, width * 0.11);
-            bool showSeal = sealR >= 5;
-            double textLeft = pad;
-            if (showSeal)
-            {
-                double cx = pad + sealR + 1, cy = height / 2;
-                Seal(content, cx, cy, sealR);
-                double sep = cx + sealR + pad;
-                content.Append($"q 0.82 0.84 0.90 RG 0.6 w {F(sep)} {F(pad + 1)} m {F(sep)} {F(height - pad - 3)} l S Q\n");
-                textLeft = sep + pad;
-            }
-
             var lines = new List<StampLine>
             {
                 new("FIRMADO DIGITALMENTE", true, 0.72, SealViolet, 0.08),
@@ -455,12 +443,31 @@ public static class PdfSigner
             lines.Add(new("Fecha: " + date, false, 0.82, InkGray));
             if (!string.IsNullOrWhiteSpace(request.Reason)) lines.Add(new("Motivo: " + request.Reason, false, 0.82, InkGray));
             if (!string.IsNullOrWhiteSpace(request.Location)) lines.Add(new("Lugar: " + request.Location, false, 0.82, InkGray));
-            if (!string.IsNullOrWhiteSpace(issuer)) lines.Add(new("Certificado: " + issuer, false, 0.70, InkGray));
+            if (!string.IsNullOrWhiteSpace(issuer)) lines.Add(new("Emitido por: " + issuer, false, 0.70, InkGray));
 
-            double available = width - textLeft - pad;
-            double size = FitLines(lines, available, height - 2 * pad - 3, 10);
-            double total = lines.Sum(l => l.Scale * size * 1.22);
-            double top = (height - 2.4) / 2 + total / 2;
+            // En sellos grandes la letra crece (hasta 16 pt) para no dejar el texto perdido en un hueco enorme
+            double maxSize = Math.Clamp(height / 7.5, 10, 16);
+            double sealR = Math.Min(height * 0.30, width * 0.11);
+            double textLeft = pad, size = 0, total = 0;
+            for (int pass = 0; pass < 2; pass++)
+            {
+                bool seal = sealR >= 5;
+                textLeft = seal ? pad + 2 * sealR + 1 + 2 * pad : pad;
+                size = FitLines(lines, width - textLeft - pad, height - 2 * pad - 3, maxSize);
+                total = lines.Sum(l => l.Scale * size * 1.22);
+                // El emblema, proporcionado al bloque de texto (ni enano ni gigante)
+                sealR = Math.Min(sealR, Math.Max(8, total * 0.55));
+            }
+            textLeft = sealR >= 5 ? pad + 2 * sealR + 1 + 2 * pad : pad; // con el emblema ya definitivo
+            if (sealR >= 5)
+            {
+                double cx = pad + sealR + 1, cy = (height - 2.6) / 2;
+                Seal(content, cx, cy, sealR);
+                double sep = cx + sealR + pad;
+                double lineTop = Math.Min(height - pad - 3, cy + total / 2 + 2), lineBottom = Math.Max(pad + 1, cy - total / 2 - 2);
+                content.Append($"q 0.82 0.84 0.90 RG 0.6 w {F(sep)} {F(lineBottom)} m {F(sep)} {F(lineTop)} l S Q\n");
+            }
+            double top = (height - 2.6) / 2 + total / 2;
             WriteLines(content, lines, textLeft, top, size, center: false, width);
         }
 

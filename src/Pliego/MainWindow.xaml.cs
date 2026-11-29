@@ -1023,11 +1023,17 @@ public partial class MainWindow : Window
     {
         if (e.Data.GetData(DataFormats.FileDrop) is not string[] files || files.Length == 0) return;
 
+        // Un documento de Word, Excel o PowerPoint: se convierte a PDF y se abre
+        if (files.Length == 1 && OfficeConverter.IsSupported(files[0]))
+        {
+            await ConvertOfficeAsync(files[0]);
+            return;
+        }
         var pdfs = SortByName(files.Where(f => string.Equals(Path.GetExtension(f), ".pdf", StringComparison.OrdinalIgnoreCase)));
         var images = SortByName(files.Where(ImageImport.IsImageFile));
         if (pdfs.Count == 0 && images.Count == 0)
         {
-            SetStatus("Solo se pueden soltar archivos PDF o imágenes.");
+            SetStatus("Se pueden soltar PDF, imágenes o un documento de Word, Excel o PowerPoint (se convierte a PDF).");
             return;
         }
 

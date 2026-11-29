@@ -255,6 +255,22 @@ public sealed class PrintWindow : SmallDialog
     /// <summary>Arranca la Cola de impresión (con permiso de administrador) y vuelve a buscar impresoras.</summary>
     private async Task StartSpoolerAsync()
     {
+        if (!await StartPrintServiceAsync()) return;
+        _spoolerStopped = false;
+        _printer.Items.Clear();
+        _printer.Items.Add("Buscando impresoras…");
+        _printer.SelectedIndex = 0;
+        _noPrinterText.Text = "No hay ninguna impresora instalada en este equipo. Pulsa «Añadir…» para conectar una " +
+                              "(Windows la busca en la red o por USB). Si solo quieres un archivo, usa Archivo → Guardar como.";
+        await LoadPrintersAsync();
+    }
+
+    /// <summary>
+    /// Pone en marcha el servicio «Cola de impresión» de Windows y lo deja en automático (pide permiso de administrador).
+    /// Devuelve false si el usuario dice que no.
+    /// </summary>
+    public static async Task<bool> StartPrintServiceAsync()
+    {
         try
         {
             var start = new ProcessStartInfo("cmd.exe", "/c sc config Spooler start= auto & net start Spooler")
@@ -265,22 +281,18 @@ public sealed class PrintWindow : SmallDialog
             };
             using var process = Process.Start(start);
             if (process is not null) await process.WaitForExitAsync();
+            await Task.Delay(1500); // a Windows le cuesta un momento tener lista «Microsoft Print to PDF»
+            return true;
         }
         catch (System.ComponentModel.Win32Exception)
         {
-            return; // el usuario dijo que no al permiso de administrador
+            return false; // el usuario dijo que no al permiso de administrador
         }
         catch (Exception ex)
         {
             Logger.Error(ex, "No se pudo arrancar la cola de impresión");
+            return false;
         }
-        _spoolerStopped = false;
-        _printer.Items.Clear();
-        _printer.Items.Add("Buscando impresoras…");
-        _printer.SelectedIndex = 0;
-        _noPrinterText.Text = "No hay ninguna impresora instalada en este equipo. Pulsa «Añadir…» para conectar una " +
-                              "(Windows la busca en la red o por USB). Si solo quieres un archivo, usa Archivo → Guardar como.";
-        await LoadPrintersAsync();
     }
 
     /// <summary>Impresoras instaladas (la predeterminada primero, las virtuales al final).</summary>

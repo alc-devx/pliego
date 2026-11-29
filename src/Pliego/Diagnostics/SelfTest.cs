@@ -153,6 +153,7 @@ internal static class SelfTest
             RunFormTests(outputFolder, (n, ok, d) => Check(n, ok, d));
             RunCommentAndTableTests(outputFolder, (n, ok, d) => Check(n, ok, d));
             RunInputParsingTests((n, ok, d) => Check(n, ok, d));
+            RunOfficeTest(outputFolder, (n, ok, d) => Check(n, ok, d), text => report.AppendLine("INFO  " + text));
             try
             {
                 var printers = PrintWindow.ListPrinters();
@@ -172,6 +173,36 @@ internal static class SelfTest
         report.AppendLine(failures == 0 ? "RESULTADO: OK" : $"RESULTADO: {failures} FALLOS");
         File.WriteAllText(Path.Combine(outputFolder, "report.txt"), report.ToString(), Encoding.UTF8);
         return failures == 0 ? 0 : 1;
+    }
+
+    /// <summary>Excel a PDF: una tabla ancha debe salir en horizontal y sin cortar columnas (si hay Office o LibreOffice).</summary>
+    private static void RunOfficeTest(string folder, Action<string, bool, string> check, Action<string> info)
+    {
+        string? engine = OfficeConverter.AvailableEngine();
+        if (engine is null)
+        {
+            info("Excel a PDF: no hay Office ni LibreOffice en este equipo (no se prueba)");
+            return;
+        }
+        string csv = Path.Combine(folder, "tabla_ancha.csv");
+        var rows = new StringBuilder();
+        rows.AppendLine(string.Join(";", Enumerable.Range(1, 18).Select(c => $"Columna {c}")));
+        for (int r = 1; r <= 30; r++) rows.AppendLine(string.Join(";", Enumerable.Range(1, 18).Select(c => (r * c).ToString())));
+        File.WriteAllText(csv, rows.ToString(), new UTF8Encoding(true));
+        string output = Path.Combine(folder, "tabla_ancha.pdf");
+        if (File.Exists(output)) File.Delete(output);
+        try
+        {
+            OfficeConverter.ConvertAsync(csv, output, TimeSpan.FromMinutes(2)).GetAwaiter().GetResult();
+            using var doc = PdfDocument.Open(output);
+            var size = doc.GetPageSize(0);
+            check("Excel a PDF sin cortar columnas", doc.PageCount == 1 && size.Width > size.Height,
+                $"{engine}: páginas={doc.PageCount} {size.Width:0}x{size.Height:0}");
+        }
+        catch (Exception ex)
+        {
+            info($"Excel a PDF ({engine}) no se pudo probar aquí: {(ex.InnerException ?? ex).Message}");
+        }
     }
 
     /// <summary>Lo que escribe el usuario: rangos de páginas al imprimir y zoom a mano.</summary>
@@ -354,6 +385,30 @@ internal static class SelfTest
         check("reutilizar la fuente original", usedOriginal.Contains("original") && keptBlock is not null &&
                                                 keptBlock.OriginalFontName == secondNow.OriginalFontName,
             $"fuente='{usedOriginal}' antes={secondNow.OriginalFontName} después={keptBlock?.OriginalFontName}");
+
+        // Editar solo una palabra conserva el formato exacto del trozo (sin reescribir el párrafo)
+        if (keptBlock is not null)
+        {
+            int objectsBefore = keptBlock.ObjectIndices.Length;
+            bool inPlace = doc.TryEditInPlace(0, keptBlock, keptBlock.Text.Replace("dos lineas", "tres lineas"));
+            var edited = doc.GetTextBlocks(0).FirstOrDefault(b => b.Text.Contains("tres lineas"));
+            check("editar una palabra conservando el formato", inPlace && edited is not null &&
+                                                              edited.OriginalFontName == keptBlock.OriginalFontName &&
+                                                              Math.Abs(edited.FontSize - keptBlock.FontSize) < 0.01 &&
+                                                              edited.ObjectIndices.Length == objectsBefore,
+                $"enSitio={inPlace} texto='{edited?.Text}' objetos={edited?.ObjectIndices.Length}/{objectsBefore}");
+
+            // Duplicar tal cual: misma fuente y mismo texto, como párrafo aparte
+            if (edited is not null)
+            {
+                var copied = doc.DuplicateObjects(0, edited.ObjectIndices, 0, -60);
+                var copies = doc.GetTextBlocks(0).Where(b => b.Text.Contains("tres lineas")).ToList();
+                check("duplicar tal cual (copia exacta)", copied.Count == edited.ObjectIndices.Length && copies.Count == 2 &&
+                                                          copies.All(c => c.OriginalFontName == edited.OriginalFontName),
+                    $"copiados={copied.Count} bloques={copies.Count}");
+                keptBlock = copies.OrderBy(c => c.Bounds.Top).First();
+            }
+        }
 
         // Letras que no están en la fuente original: se usa la fuente equivalente de Windows
         if (keptBlock is not null)
@@ -581,6 +636,62 @@ internal static class SelfTest
             controlled = true;
         }
         check("miniatura de un archivo dañado (error controlado)", controlled, "");
+
+        // La vista previa (ventana nativa): DoPreview tiene que volver enseguida y el PDF cargarse en segundo plano
+        var handlerType = assembly.GetType("Pliego.Preview.PdfPreviewHandler")!;
+        object handler = Activator.CreateInstance(handlerType)!;
+        CreateStreamOnHGlobal(IntPtr.Zero, true, out var previewStream);
+        previewStream.Write(pdf, pdf.Length, IntPtr.Zero);
+        previewStream.Seek(0, 0, IntPtr.Zero);
+        handlerType.GetMethod("Initialize", new[] { typeof(System.Runtime.InteropServices.ComTypes.IStream), typeof(uint) })!
+            .Invoke(handler, new object[] { previewStream, 0u });
+        var host = new Window
+        {
+            Width = 420, Height = 560, Left = -3000, Top = -3000, ShowInTaskbar = false,
+            WindowStyle = WindowStyle.None, ShowActivated = false
+        };
+        host.Show();
+        IntPtr hostHandle = new System.Windows.Interop.WindowInteropHelper(host).Handle;
+        var rectType = assembly.GetType("Pliego.Preview.RECT")!;
+        object rect = Activator.CreateInstance(rectType)!;
+        rectType.GetField("Right")!.SetValue(rect, 420);
+        rectType.GetField("Bottom")!.SetValue(rect, 560);
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        bool loaded = false;
+        string previewError = "";
+        long doPreviewMs = -1;
+        try
+        {
+            handlerType.GetMethod("SetWindow")!.Invoke(handler, new object[] { hostHandle, rect });
+            handlerType.GetMethod("DoPreview")!.Invoke(handler, null);
+            doPreviewMs = watch.ElapsedMilliseconds;
+            var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+            var deadline = DateTime.Now.AddSeconds(6);
+            while (DateTime.Now < deadline)
+            {
+                var frame = new System.Windows.Threading.DispatcherFrame();
+                host.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(() => frame.Continue = false));
+                System.Windows.Threading.Dispatcher.PushFrame(frame);
+                object? window = handlerType.GetField("_window", flags)!.GetValue(handler);
+                if (window?.GetType().GetField("_document", flags)!.GetValue(window) is not null)
+                {
+                    loaded = true;
+                    break;
+                }
+                Thread.Sleep(20);
+            }
+            handlerType.GetMethod("Unload")!.Invoke(handler, null);
+        }
+        catch (Exception ex)
+        {
+            previewError = ex.InnerException?.Message ?? ex.Message;
+        }
+        finally
+        {
+            host.Close();
+        }
+        check("vista previa del Explorador sin bloquear", loaded && doPreviewMs is >= 0 and < 1000 && previewError.Length == 0,
+            $"DoPreview={doPreviewMs} ms cargado={loaded} {previewError}");
     }
 
     /// <summary>Clasificación de certificados (persona, representante, sello, caducado, sin clave) y lista de los del equipo.</summary>

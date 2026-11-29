@@ -42,7 +42,7 @@ public static class ShellIntegration
             NotifyShell();
             if (!PreviewAvailable || File.Exists(OptOutFile)) return;
             if (!IsPreviewRegistered()) RegisterPreview();
-            else if (EnsureHandlersFor(CurrentPdfProgId())) NotifyShell();
+            else if (CurrentPdfProgIds().Select(EnsureHandlersFor).ToList().Any(changed => changed)) NotifyShell();
         }
         catch (Exception ex)
         {
@@ -98,7 +98,7 @@ public static class ShellIntegration
             using (var key = Registry.CurrentUser.CreateSubKey($@"{root}\ShellEx\{PreviewHandlerKey}")) key.SetValue(null, PreviewClsid);
             using (var key = Registry.CurrentUser.CreateSubKey($@"{root}\ShellEx\{ThumbnailHandlerKey}")) key.SetValue(null, ThumbnailClsid);
         }
-        EnsureHandlersFor(CurrentPdfProgId());
+        foreach (string id in CurrentPdfProgIds()) EnsureHandlersFor(id);
         using (var list = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\PreviewHandlers"))
             list.SetValue(PreviewClsid, "Pliego - vista previa de PDF");
         NotifyShell();
@@ -150,22 +150,26 @@ public static class ShellIntegration
         }
     }
 
-    /// <summary>Programa con el que se abren ahora los PDF (su ProgID), según la elección del usuario.</summary>
-    public static string? CurrentPdfProgId()
+    /// <summary>
+    /// Programas con los que Windows dice que se abren los PDF. Windows 11 guarda la elección en dos sitios
+    /// (UserChoice y UserChoiceLatest) y a veces uno se queda antiguo: se devuelven los dos.
+    /// </summary>
+    public static List<string> CurrentPdfProgIds()
     {
         const string exts = @"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.pdf";
+        var ids = new List<string>();
         try
         {
-            // Windows 11 reciente guarda la elección en UserChoiceLatest; la clave UserChoice puede quedarse antigua
+            using (var key = Registry.CurrentUser.OpenSubKey(exts + @"\UserChoice"))
+                if (key?.GetValue("ProgId") is string id && id.Length > 0) ids.Add(id);
             using (var latest = Registry.CurrentUser.OpenSubKey(exts + @"\UserChoiceLatest\ProgId"))
-                if (latest?.GetValue("ProgId") is string id && id.Length > 0) return id;
-            using var key = Registry.CurrentUser.OpenSubKey(exts + @"\UserChoice");
-            return key?.GetValue("ProgId") as string;
+                if (latest?.GetValue("ProgId") is string id && id.Length > 0 && !ids.Contains(id, StringComparer.OrdinalIgnoreCase)) ids.Add(id);
         }
         catch (Exception)
         {
-            return null;
+            // sin datos
         }
+        return ids;
     }
 
     private static IEnumerable<string> OverriddenProgIds() =>
@@ -285,8 +289,7 @@ public static class ShellIntegration
     {
         try
         {
-            return CurrentPdfProgId() is string id &&
-                   (id.Equals(ProgId, StringComparison.OrdinalIgnoreCase) || id.Contains("Pliego", StringComparison.OrdinalIgnoreCase));
+            return CurrentPdfProgIds().Any(id => id.Contains("Pliego", StringComparison.OrdinalIgnoreCase));
         }
         catch (Exception)
         {

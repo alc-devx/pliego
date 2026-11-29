@@ -390,6 +390,28 @@ public partial class MainWindow
         if (block is null && string.IsNullOrWhiteSpace(text)) return;
 
         PushUndo();
+
+        // Cambio pequeño con el mismo estilo (una palabra, una cifra, una fecha…): se cambia solo ese trozo
+        // y se conserva exactamente su fuente, tamaño y color, y el resto del párrafo (como en Acrobat)
+        if (block is not null && sameStyle && text != e.OriginalText)
+        {
+            bool done = false;
+            try
+            {
+                done = _doc.TryEditInPlace(e.Page.Index, block, text);
+            }
+            catch (Exception ex)
+            {
+                Logger.Error(ex, "Edición en el sitio");
+            }
+            if (done)
+            {
+                RefreshPage(e.Page.Index);
+                SetStatus("Texto cambiado conservando su formato original (fuente, tamaño y color). Recuerda guardar.");
+                return;
+            }
+        }
+
         Point origin = block is not null
             ? block.Origin - e.Uy * ((style.Size - block.FontSize) * 0.85)
             : e.TopLeft - e.Uy * (style.Size * 0.85);

@@ -208,7 +208,10 @@ public partial class MainWindow
 
     // ------------------------------------------------------------------ duplicar texto
 
-    /// <summary>Hace una copia del texto (misma fuente, tamaño y color) justo debajo y la deja seleccionada para moverla.</summary>
+    /// <summary>
+    /// Copia exacta del texto justo debajo: cada trozo conserva su fuente, tamaño, color y estilo
+    /// (si el párrafo tiene una palabra en negrita o en rojo, la copia también). Queda seleccionada para moverla.
+    /// </summary>
     private void DuplicateTextBlock(PageItem page, FrameworkElement element, TextBlockInfo block)
     {
         if (_doc is null) return;
@@ -217,28 +220,66 @@ public partial class MainWindow
                                 (block.LineCount - 1) * block.LineSpacing + block.FontSize * 2.3);
         bool below = block.Bounds.Bottom + shift / page.HeightPt <= 0.985;
         Vector move = below ? -block.Uy * shift : block.Ux * 14 - block.Uy * 14;
-        var layout = new TextLayout(block.Text, block.Origin + move, block.Width, block.FontSize, block.LineSpacing,
-            block.Family, block.Bold, block.Italic, block.Color, block.Align, block.Ux, block.Uy,
-            SystemFamily: block.InstalledFamily,
-            KeepOriginalFont: true,
-            OriginalObjectIndex: block.MainObjectIndex,
-            OriginalChars: block.OriginalChars,
-            OriginalFontName: block.OriginalFontName);
 
         if (_clickMode != DefaultMode) SetClickMode(DefaultMode, string.Empty);
         ClearSelection();
         PushUndo();
         Guard("No se pudo duplicar el texto.", () =>
         {
-            int before = GetBlocks(page.Index).SelectMany(b => b.ObjectIndices).DefaultIfEmpty(-1).Max();
-            _doc.ReplaceTextBlock(page.Index, Array.Empty<int>(), layout);
+            var created = _doc.DuplicateObjects(page.Index, block.ObjectIndices, move.X, move.Y);
+            if (created.Count == 0)
+            {
+                // Fuente sin mapa de caracteres: se escribe de nuevo con el estilo principal
+                var layout = new TextLayout(block.Text, block.Origin + move, block.Width, block.FontSize, block.LineSpacing,
+                    block.Family, block.Bold, block.Italic, block.Color, block.Align, block.Ux, block.Uy,
+                    SystemFamily: block.InstalledFamily, KeepOriginalFont: true, OriginalObjectIndex: block.MainObjectIndex,
+                    OriginalChars: block.OriginalChars, OriginalFontName: block.OriginalFontName);
+                int before = GetBlocks(page.Index).SelectMany(b => b.ObjectIndices).DefaultIfEmpty(-1).Max();
+                _doc.ReplaceTextBlock(page.Index, Array.Empty<int>(), layout);
+                created = Enumerable.Range(before + 1, 1000).ToList();
+            }
             RefreshPage(page.Index);
+            int first = created.Min();
             var copy = GetBlocks(page.Index)
-                .Where(b => b.ObjectIndices.Length > 0 && b.ObjectIndices.Min() > before)
+                .Where(b => b.ObjectIndices.Length > 0 && b.ObjectIndices.Min() >= first)
                 .OrderByDescending(b => b.Text.Length)
                 .FirstOrDefault();
             if (copy is not null) Select(page, element, new SelectedItem(null, copy, copy.Bounds));
-            SetStatus("Texto duplicado" + (below ? " debajo" : "") + ": arrástralo a su sitio o haz doble clic para cambiarlo. Ctrl+Z para deshacer.");
+            SetStatus("Texto duplicado tal cual" + (below ? " debajo" : "") +
+                      ": arrástralo a su sitio o haz doble clic para cambiarlo. Ctrl+Z para deshacer.");
+        });
+    }
+
+    /// <summary>Duplica todo lo seleccionado (texto e imágenes) un poco desplazado, tal cual está.</summary>
+    private void DuplicateItems(Selection selection)
+    {
+        if (_doc is null) return;
+        var page = selection.Page;
+        var element = selection.Element;
+        double dfx = 14 / page.WidthPt, dfy = 14 / page.HeightPt;
+        var bounds = selection.Bounds;
+        if (bounds.Bottom + dfy > 1) dfy = -dfy;
+        if (bounds.Right + dfx > 1) dfx = -dfx;
+        ClearSelection();
+        PushUndo();
+        Guard("No se pudo duplicar.", () =>
+        {
+            var offset = _doc.DisplayOffsetToPage(page.Index, dfx, dfy);
+            var created = _doc.DuplicateObjects(page.Index, selection.Indices, offset.X, offset.Y);
+            RefreshPage(page.Index);
+            if (created.Count == 0)
+            {
+                SetStatus("No se pudo duplicar lo seleccionado.");
+                return;
+            }
+            int first = created.Min();
+            var shifted = new Rect(bounds.X + dfx, bounds.Y + dfy, bounds.Width, bounds.Height);
+            shifted.Inflate(0.01, 0.01);
+            var items = ItemsIn(page, shifted)
+                .Where(i => i.ImageIndex is { } index ? index >= first : i.Block!.ObjectIndices.Min() >= first)
+                .ToList();
+            if (items.Count > 0) SetSelection(page, element, items);
+            SetStatus($"Duplicado ({created.Count} {(created.Count == 1 ? "elemento" : "elementos")}): arrástralo a su sitio. Ctrl+Z para deshacer.");
         });
     }
 

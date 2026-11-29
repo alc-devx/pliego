@@ -684,11 +684,12 @@ public partial class MainWindow
             DuplicateTextBlock(textSelection.Page, textSelection.Element, textBlock);
             return;
         }
-        if (_doc is null || _selection is not { ImageIndex: { } imageIndex } selection)
+        if (_doc is not null && _selection is { Single: false } many)
         {
-            if (_selection is not null) SetStatus("Para duplicar, selecciona una sola imagen o un solo texto.");
+            DuplicateItems(many);
             return;
         }
+        if (_doc is null || _selection is not { ImageIndex: { } imageIndex } selection) return;
         var page = selection.Page;
         var bitmap = VisibleImage(page.Index, imageIndex);
         if (bitmap is null) return;
@@ -825,6 +826,7 @@ public partial class MainWindow
                     Add(rotate, "Voltear vertical", () => Flip(false));
                 }
             }
+            if (!selection.Single) Add(menu, "Duplicar todo lo seleccionado", DuplicateSelection, gesture: "Ctrl+D");
             var order = Sub("Orden");
             Add(order, "Traer al frente", () => Reorder(true));
             Add(order, "Enviar al fondo", () => Reorder(false));
