@@ -81,6 +81,7 @@ internal static class Installer
 
         progress(55, "Cerrando la vista previa del Explorador…");
         StopPreviewHosts();
+        CleanSetAside();
 
         progress(60, "Copiando los archivos de Pliego…");
         Directory.CreateDirectory(InstallDir);
@@ -105,7 +106,7 @@ internal static class Installer
                     continue;
                 }
                 Directory.CreateDirectory(Path.GetDirectoryName(target));
-                CopyWithRetry(() => entry.ExtractToFile(target, true));
+                CopyWithRetry(target, () => entry.ExtractToFile(target, true));
                 done++;
                 progress(60 + 25 * done / Math.Max(1, total), "Copiando " + entry.Name);
             }
@@ -115,7 +116,7 @@ internal static class Installer
         string self = Assembly.GetExecutingAssembly().Location;
         string uninstaller = Path.Combine(InstallDir, UninstallerName);
         if (!string.Equals(self, uninstaller, StringComparison.OrdinalIgnoreCase))
-            CopyWithRetry(() => File.Copy(self, uninstaller, true));
+            CopyWithRetry(uninstaller, () => File.Copy(self, uninstaller, true));
 
         CreateShortcut(StartMenuShortcut, AppExe, "Ver, editar y firmar PDF");
         if (desktopShortcut) CreateShortcut(DesktopShortcut, AppExe, "Ver, editar y firmar PDF");
@@ -446,24 +447,40 @@ internal static class Installer
 
     // ------------------------------------------------------------------ utilidades
 
-    /// <summary>prevhost.exe (vista previa del Explorador) puede tener abierta la DLL de Pliego.</summary>
+    /// <summary>
+    /// La vista previa (prevhost.exe) y las miniaturas (dllhost.exe, «COM Surrogate») del Explorador tienen abiertas
+    /// la DLL de Pliego y pdfium.dll mientras se usan. Se cierran esos procesos (Windows los vuelve a abrir solo).
+    /// </summary>
     private static void StopPreviewHosts()
     {
-        foreach (var process in Process.GetProcessesByName("prevhost"))
+        foreach (var process in Process.GetProcessesByName("prevhost").Concat(Process.GetProcessesByName("dllhost")))
         {
             try
             {
+                bool ours = process.ProcessName.Equals("prevhost", StringComparison.OrdinalIgnoreCase) ||
+                            process.Modules.Cast<ProcessModule>().Any(m =>
+                                m.FileName.StartsWith(InstallDir, StringComparison.OrdinalIgnoreCase));
+                if (!ours) continue;
                 process.Kill();
                 process.WaitForExit(3000);
             }
             catch (Exception)
             {
-                // si no se puede, se reintenta al copiar
+                // si no se puede, al copiar se aparta el archivo en uso
             }
         }
     }
 
-    private static void CopyWithRetry(Action copy)
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+    private static extern bool MoveFileEx(string existing, string newName, int flags);
+
+    private const int MoveFileDelayUntilReboot = 0x4;
+
+    /// <summary>
+    /// Copia un archivo aunque esté en uso: si sigue bloqueado tras cerrar la vista previa, el antiguo se renombra
+    /// (Windows lo permite aunque esté cargado), se escribe el nuevo y el antiguo se borra al reiniciar.
+    /// </summary>
+    private static void CopyWithRetry(string target, Action copy)
     {
         for (int attempt = 0; ; attempt++)
         {
@@ -472,15 +489,53 @@ internal static class Installer
                 copy();
                 return;
             }
-            catch (IOException) when (attempt < 5)
+            catch (Exception ex) when ((ex is IOException || ex is UnauthorizedAccessException) && attempt < 3)
             {
                 StopPreviewHosts();
-                Thread.Sleep(600);
+                Thread.Sleep(500);
+                if (attempt == 2 && File.Exists(target)) SetAside(target);
             }
-            catch (UnauthorizedAccessException) when (attempt < 5)
-            {
-                Thread.Sleep(600);
-            }
+        }
+    }
+
+    private static void SetAside(string file)
+    {
+        try
+        {
+            string old = file + ".antiguo-" + DateTime.Now.Ticks;
+            File.Move(file, old);
+            if (!TryDeleteNow(old)) MoveFileEx(old, null, MoveFileDelayUntilReboot);
+        }
+        catch (Exception)
+        {
+            // el último intento de copia dará el error
+        }
+    }
+
+    private static bool TryDeleteNow(string file)
+    {
+        try
+        {
+            File.Delete(file);
+            return true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Restos de una actualización anterior que no se pudieron borrar en su momento.</summary>
+    private static void CleanSetAside()
+    {
+        try
+        {
+            if (!Directory.Exists(InstallDir)) return;
+            foreach (string old in Directory.GetFiles(InstallDir, "*.antiguo-*", SearchOption.AllDirectories)) TryDeleteNow(old);
+        }
+        catch (Exception)
+        {
+            // no importa
         }
     }
 

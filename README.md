@@ -4,7 +4,7 @@ Editor de PDF de escritorio para **Windows 10 y 11**: ver, organizar, editar, co
 con certificado digital** (FNMT, DNIe, certificados de empresa). Hecho en C# con WPF (.NET 10) y PDFium,
 el motor PDF de Chrome. *(El nombre es provisional.)*
 
-Versión actual: **0.9.3**
+Versión actual: **0.9.4**
 
 ### ⬇️ [Descargar Pliego (PliegoSetup.exe)](https://github.com/alc-devx/pliego/releases/latest/download/PliegoSetup.exe)
 
@@ -104,6 +104,7 @@ src/Pliego.Setup/      Instalador (.NET Framework 4.8, funciona en cualquier Win
 
 | Versión | Fecha | Novedades |
 |---|---|---|
+| 0.9.4 | 30/11/2026 | El instalador actualiza aunque el Explorador esté usando la vista previa o las miniaturas de Pliego (antes fallaba con «pdfium.dll está siendo utilizado por otro proceso») |
 | 0.9.3 | 29/11/2026 | Sello de firma sobrio (como Adobe o Autofirma), las firmas visibles y los formularios se ven en la vista previa y en las miniaturas del Explorador |
 | 0.9.2 | 29/11/2026 | Vista previa del Explorador **nativa** (el Explorador ya no se queda pensando), rellenar como en papel (✓ ✗ ● y fecha), conversión de Office solo en el menú Archivo, versiones publicadas en Releases |
 | 0.9.1 | 29/11/2026 | Editar una palabra conservando su formato exacto, duplicar tal cual, Word/Excel/PowerPoint a PDF, sello que se adapta al tamaño |

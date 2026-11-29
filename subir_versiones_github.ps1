@@ -53,7 +53,9 @@ $lista = @(
        Texto = "Editar una palabra conserva su formato exacto, duplicar tal cual, convertir Word/Excel/PowerPoint a PDF, sello que se adapta al recuadro.`n`n**Problema conocido:** la vista previa del Explorador (hecha con .NET) aún puede dejarlo pensando unos segundos. Corregido en la 0.9.2 con una vista previa nativa." },
     @{ Tag = "v0.9.2"; Carpeta = "v0.9.2_2026-11-29_2156"; Titulo = "Pliego 0.9.2";
        Texto = "Vista previa del Explorador nativa (sin .NET), rellenar como en papel (✓ ✗ ● y fecha), Office a PDF solo en el menú Archivo." },
-    @{ Tag = "v0.9.3"; Carpeta = "v0.9.3"; Titulo = "Pliego 0.9.3"; Texto = "" }
+    @{ Tag = "v0.9.3"; Carpeta = "v0.9.3_2026-11-29_2337"; Titulo = "Pliego 0.9.3";
+       Texto = "Sello de firma sobrio (como Adobe o Autofirma) y las firmas visibles y los formularios se ven en la vista previa y las miniaturas del Explorador." },
+    @{ Tag = "v0.9.4"; Carpeta = "v0.9.4_2026-11-30_0056"; Titulo = "Pliego 0.9.4"; Texto = "" }
 )
 
 $ok = $true
@@ -62,10 +64,10 @@ foreach ($v in $lista) {
     $carpeta = Join-Path $versiones $v.Carpeta
     $instalador = Join-Path $carpeta "instalador\PliegoSetup.exe"
     $app = Join-Path $carpeta "aplicacion"
-    if ($v.Tag -eq "v0.9.3") {
+    if ($v.Tag -eq $lista[-1].Tag) {
         $instalador = Join-Path $raiz "instalador\PliegoSetup.exe"
         $app = Join-Path $raiz "publish\app"
-        $notas = Join-Path $raiz "selftest\notas_093.md"
+        $notas = Join-Path $raiz "selftest\notas_actual.md"
         if (Test-Path $notas) { $v.Texto = [IO.File]::ReadAllText($notas, [Text.Encoding]::UTF8) }  # texto simple (Get-Content añade propiedades que GitHub rechaza)
     }
     if (-not (Test-Path $app) -and -not (Test-Path $instalador)) { Log "SALTADA $($v.Tag): no están sus archivos"; continue }
