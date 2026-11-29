@@ -4,11 +4,15 @@ Editor de PDF de escritorio para **Windows 10 y 11**: ver, organizar, editar, co
 con certificado digital** (FNMT, DNIe, certificados de empresa). Hecho en C# con WPF (.NET 10) y PDFium,
 el motor PDF de Chrome. *(El nombre es provisional.)*
 
-Versión actual: **0.9.3** · Cada versión, con su instalador, está en **Releases** de GitHub.
+Versión actual: **0.9.3**
+
+### ⬇️ [Descargar Pliego (PliegoSetup.exe)](https://github.com/AleLuqueCaz/pliego/releases/latest/download/PliegoSetup.exe)
+
+Última versión, para Windows 10 y 11 de 64 bits. Versiones anteriores: [Releases](https://github.com/AleLuqueCaz/pliego/releases).
 
 ## Instalar
 
-Descarga `PliegoSetup.exe` (en *Releases*) y ábrelo:
+Descarga `PliegoSetup.exe` con el enlace de arriba y ábrelo:
 - Pide permiso de administrador e instala en `Archivos de programa\Pliego`.
 - Crea el acceso en el menú Inicio (aparece al buscar «Pliego») y, si quieres, en el escritorio.
 - Si el equipo no tiene .NET 10 (Escritorio), lo descarga de Microsoft y lo instala.

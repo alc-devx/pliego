@@ -84,6 +84,9 @@ foreach ($v in $lista) {
 
         $archivos = @()
         if (Test-Path $instalador) { $archivos += @{ Ruta = $instalador; Nombre = "PliegoSetup-$($v.Tag.TrimStart('v')).exe" } }
+        # La versión más reciente lleva además "PliegoSetup.exe": así el enlace .../releases/latest/download/PliegoSetup.exe
+        # del README siempre descarga la última
+        if ((Test-Path $instalador) -and $v.Tag -eq $lista[-1].Tag) { $archivos += @{ Ruta = $instalador; Nombre = "PliegoSetup.exe" } }
         if (Test-Path $app) {
             $zip = Join-Path $env:TEMP "Pliego-$($v.Tag.TrimStart('v'))-aplicacion.zip"
             if (Test-Path $zip) { Remove-Item $zip -Force }
