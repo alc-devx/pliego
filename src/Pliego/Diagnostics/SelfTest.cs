@@ -1,0 +1,992 @@
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
+using System.Windows;
+using Pliego.Pdf.Low;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using Pliego.Pdf;
+
+namespace Pliego.Diagnostics;
+
+/// <summary>
+/// Autoprueba del motor: Pliego.exe --selftest &lt;carpeta&gt;
+/// Genera PDFs e imágenes de prueba, ejecuta todas las operaciones y escribe report.txt.
+/// Devuelve 0 si todo pasa.
+/// </summary>
+internal static class SelfTest
+{
+    public static int Run(string outputFolder)
+    {
+        Directory.CreateDirectory(outputFolder);
+        var report = new StringBuilder();
+        int failures = 0;
+
+        void Check(string name, bool ok, string detail = "")
+        {
+            report.AppendLine($"{(ok ? "PASS" : "FAIL")}  {name}  {detail}".TrimEnd());
+            if (!ok) failures++;
+        }
+
+        string P(string name) => Path.Combine(outputFolder, name);
+
+        try
+        {
+            string sample = P("muestra.pdf");
+            SamplePdf.Write(sample, 5);
+
+            using (var doc = PdfDocument.Open(sample))
+            {
+                Check("abrir", doc.PageCount == 5, $"páginas={doc.PageCount}");
+
+                var size = doc.GetPageSize(0);
+                Check("tamaño A4", Math.Abs(size.Width - 595) < 1 && Math.Abs(size.Height - 842) < 1, $"{size.Width}x{size.Height}");
+
+                var render = doc.RenderPage(0, 595, 842);
+                Check("renderizar", render is not null && HasInk(render));
+
+                var hits = doc.Search("contrato", false, CancellationToken.None);
+                Check("buscar", hits.Count == 2 && hits.All(h => h.Rects.Count > 0 && h.Rects.All(IsNormalized)),
+                    $"resultados={hits.Count} páginas={string.Join(",", hits.Select(h => h.PageIndex + 1))}");
+
+                Check("buscar distinguiendo mayúsculas", doc.Search("CONTRATO", true, CancellationToken.None).Count == 0);
+
+                bool moved = doc.MovePages(new[] { 4 }, 0);
+                Check("mover página", moved && FirstPageWith(doc, "Pagina 5") == 0, $"pág. con 'Pagina 5'={FirstPageWith(doc, "Pagina 5") + 1}");
+
+                doc.DeletePages(new[] { 1 });
+                Check("eliminar página", doc.PageCount == 4 && FirstPageWith(doc, "Pagina 1") == -1, $"páginas={doc.PageCount}");
+
+                doc.RotatePages(new[] { 0 }, 1);
+                var rotated = doc.GetPageSize(0);
+                Check("girar página", rotated.Width > rotated.Height, $"{rotated.Width}x{rotated.Height}");
+
+                int inserted = doc.InsertDocument(sample, doc.PageCount, null);
+                Check("insertar PDF", inserted == 5 && doc.PageCount == 9, $"páginas={doc.PageCount}");
+
+                string png = P("imagen.png");
+                string jpg = P("foto.jpg");
+                WriteTestImage(png, jpeg: false);
+                WriteTestImage(jpg, jpeg: true);
+                var images = new[] { ImageImport.Prepare(png), ImageImport.Prepare(jpg) };
+                Check("preparar imágenes", images[0].Pixels is not null && images[1].Jpeg is not null);
+                doc.InsertImages(images, doc.PageCount);
+                Check("insertar imágenes", doc.PageCount == 11, $"páginas={doc.PageCount}");
+
+                var pngPage = doc.RenderPage(9, 300, 212);
+                var jpgPage = doc.RenderPage(10, 300, 212);
+                Check("renderizar imágenes", pngPage is not null && HasInk(pngPage) && jpgPage is not null && HasInk(jpgPage));
+
+                string extracted = P("extraido.pdf");
+                doc.ExtractPages(new[] { 0, 1 }, extracted);
+                using (var check = PdfDocument.Open(extracted))
+                    Check("extraer páginas", check.PageCount == 2, $"páginas={check.PageCount}");
+
+                string saved = P("guardado.pdf");
+                doc.Save(saved);
+                Check("guardar", File.Exists(saved) && !doc.IsModified);
+            }
+
+            using (var reopened = PdfDocument.Open(P("guardado.pdf")))
+            {
+                Check("reabrir guardado", reopened.PageCount == 11, $"páginas={reopened.PageCount}");
+                var size = reopened.GetPageSize(0);
+                Check("giro guardado", size.Width > size.Height);
+                int hits = reopened.Search("contrato", false, CancellationToken.None).Count;
+                Check("texto conservado", hits == 4, $"resultados={hits}");
+                var img = reopened.RenderPage(10, 300, 212);
+                Check("imagen conservada", img is not null && HasInk(img));
+            }
+
+            string inPlace = P("en_sitio.pdf");
+            File.Copy(sample, inPlace, overwrite: true);
+            using (var doc = PdfDocument.Open(inPlace))
+            {
+                doc.DeletePages(new[] { 0 });
+                doc.Save(inPlace);
+            }
+            using (var doc = PdfDocument.Open(inPlace))
+                Check("guardar encima del original", doc.PageCount == 4, $"páginas={doc.PageCount}");
+
+            string fromImages = P("desde_imagenes.pdf");
+            using (var doc = PdfDocument.CreateEmpty())
+            {
+                doc.InsertImages(new[] { ImageImport.Prepare(P("foto.jpg")), ImageImport.Prepare(P("imagen.png")) }, 0);
+                doc.Save(fromImages);
+            }
+            using (var doc = PdfDocument.Open(fromImages))
+            {
+                var size = doc.GetPageSize(0);
+                Check("nuevo PDF desde imágenes", doc.PageCount == 2 && size.Width > size.Height,
+                    $"páginas={doc.PageCount} tamaño={size.Width:0}x{size.Height:0} bytes={new FileInfo(fromImages).Length}");
+            }
+
+            string bad = P("no_es_pdf.pdf");
+            File.WriteAllText(bad, "esto no es un PDF");
+            try
+            {
+                using var doc = PdfDocument.Open(bad);
+                Check("rechazar archivo no válido", false);
+            }
+            catch (PdfOpenException ex)
+            {
+                Check("rechazar archivo no válido", true, ex.Message);
+            }
+
+            string many = P("largo.pdf");
+            SamplePdf.Write(many, 300);
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            using (var doc = PdfDocument.Open(many))
+            {
+                for (int i = 0; i < 20; i++) doc.RenderPage(i, 800, 1131);
+                int hits = doc.Search("contrato", false, CancellationToken.None).Count;
+                watch.Stop();
+                Check("documento de 300 páginas", doc.PageCount == 300 && hits == 2,
+                    $"20 páginas + búsqueda en {watch.ElapsedMilliseconds} ms");
+            }
+
+            RunEditingTests(outputFolder, (n, ok, d) => Check(n, ok, d));
+            RunParagraphTests(outputFolder, (n, ok, d) => Check(n, ok, d));
+            RunSigningTests(outputFolder, (n, ok, d) => Check(n, ok, d));
+            RunCertificateTests((n, ok, d) => Check(n, ok, d), text => report.AppendLine("INFO  " + text));
+            RunPreviewTests(outputFolder, (n, ok, d) => Check(n, ok, d));
+            RunFormTests(outputFolder, (n, ok, d) => Check(n, ok, d));
+        }
+        catch (Exception ex)
+        {
+            failures++;
+            report.AppendLine("EXCEPCIÓN  " + ex);
+        }
+
+        report.AppendLine(failures == 0 ? "RESULTADO: OK" : $"RESULTADO: {failures} FALLOS");
+        File.WriteAllText(Path.Combine(outputFolder, "report.txt"), report.ToString(), Encoding.UTF8);
+        return failures == 0 ? 0 : 1;
+    }
+
+    // ------------------------------------------------------------------ edición
+
+    private static void RunEditingTests(string folder, Action<string, bool, string> check)
+    {
+        string sample = Path.Combine(folder, "muestra.pdf");
+        string edited = Path.Combine(folder, "editado.pdf");
+        using (var doc = PdfDocument.Open(sample))
+        {
+            // "Pagina 1 de prueba" está en x=72, línea base y=760, 28 pt
+            var info = doc.FindTextObject(0, 100.0 / 595, (842.0 - 770) / 842);
+            check("editar: localizar texto", info is not null && info.Text.Contains("Pagina 1"), $"texto='{info?.Text}'");
+            if (info is null) return;
+
+            doc.ReplaceText(0, info.ObjectIndex, "Factura editada");
+            int newHits = doc.Search("Factura editada", true, CancellationToken.None).Count(h => h.PageIndex == 0);
+            int oldHits = doc.Search("Pagina 1 de prueba", true, CancellationToken.None).Count;
+            check("editar: cambiar texto", newHits == 1 && oldHits == 0, $"nuevo={newHits} antiguo={oldHits}");
+
+            var second = doc.FindTextObject(0, 100.0 / 595, (842.0 - 724) / 842);
+            if (second is not null) doc.ReplaceText(0, second.ObjectIndex, "");
+            check("editar: borrar texto", second is not null &&
+                doc.Search("autoprueba", true, CancellationToken.None).All(h => h.PageIndex != 0), "");
+
+            doc.AddText(1, 0.1, 0.6, "Texto nuevo con ñandú y acción", 14, FontChoice.Sans, bold: true);
+            var added = doc.Search("ñandú", true, CancellationToken.None);
+            check("añadir texto con acentos", added.Count == 1 && added[0].PageIndex == 1, $"resultados={added.Count}");
+
+            var before = doc.RenderPage(2, 595, 842)!;
+            doc.PlaceImage(2, ImageImport.LoadForPlacement(Path.Combine(folder, "imagen.png")), 0.1, 0.6, 0.3, 0.2);
+            var after = doc.RenderPage(2, 595, 842)!;
+            int inkBefore = InkIn(before, 0.12, 0.62, 0.38, 0.78);
+            int inkAfter = InkIn(after, 0.12, 0.62, 0.38, 0.78);
+            check("colocar imagen", inkBefore < 50 && inkAfter > 500, $"tinta antes={inkBefore} después={inkAfter}");
+
+            // Seleccionar, mover, escalar, extraer y borrar imágenes
+            var images = doc.GetImageObjects(2);
+            var placed = images.FirstOrDefault(i => Math.Abs(i.Bounds.X - 0.1) < 0.02 && Math.Abs(i.Bounds.Y - 0.6) < 0.02);
+            check("localizar imagen", placed is not null, $"imágenes={images.Count} {string.Join(";", images.Select(i => i.Bounds))}");
+            if (placed is not null)
+            {
+                doc.MoveObjects(2, new[] { placed.Index }, new Point(0.2, 0.7), new Point(0.4, 0.7));
+                var moved = doc.GetImageObjects(2).OrderBy(i => Math.Abs(i.Bounds.X - 0.3)).First();
+                check("mover imagen", Math.Abs(moved.Bounds.X - 0.3) < 0.01 && Math.Abs(moved.Bounds.Y - 0.6) < 0.01, $"{moved.Bounds}");
+
+                doc.ScaleObjects(2, new[] { moved.Index }, new Point(moved.Bounds.Left, moved.Bounds.Top), 0.5);
+                var scaled = doc.GetImageObjects(2).OrderBy(i => Math.Abs(i.Bounds.X - 0.3)).First();
+                check("cambiar tamaño de imagen", Math.Abs(scaled.Bounds.Width - moved.Bounds.Width / 2) < 0.01 &&
+                                                  Math.Abs(scaled.Bounds.Top - moved.Bounds.Top) < 0.01, $"{scaled.Bounds}");
+
+                var extracted = doc.GetImageBitmap(2, scaled.Index);
+                check("extraer imagen", extracted is not null && extracted.PixelWidth > 100, $"{extracted?.PixelWidth}x{extracted?.PixelHeight}");
+
+                int imageCount = doc.GetImageObjects(2).Count;
+                doc.DeleteObjects(2, new[] { scaled.Index });
+                check("borrar imagen", doc.GetImageObjects(2).Count == imageCount - 1, "");
+                doc.PlaceImage(2, ImageImport.LoadForPlacement(Path.Combine(folder, "imagen.png")), 0.1, 0.6, 0.3, 0.2);
+                RunImageTransformTests(doc, folder, check);
+            }
+
+            var hiRes = doc.RenderPageAtDpi(0, 150);
+            check("renderizar a 150 ppp (imprimir/exportar)", hiRes is not null && Math.Abs(hiRes.PixelWidth - 1240) <= 2,
+                $"{hiRes?.PixelWidth}x{hiRes?.PixelHeight}");
+
+            doc.Save(edited);
+        }
+        using (var reopened = PdfDocument.Open(edited))
+        {
+            bool ok = reopened.Search("Factura editada", true, CancellationToken.None).Count == 1 &&
+                      reopened.Search("ñandú", true, CancellationToken.None).Count == 1;
+            check("edición guardada", ok, "");
+        }
+    }
+
+    // ------------------------------------------------------------------ párrafos
+
+    private static void RunParagraphTests(string folder, Action<string, bool, string> check)
+    {
+        string path = Path.Combine(folder, "parrafos.pdf");
+        SamplePdf.WriteParagraphs(path);
+        using var doc = PdfDocument.Open(path);
+
+        var blocks = doc.GetTextBlocks(0);
+        var first = blocks.FirstOrDefault(b => b.Text.Contains("primera linea"));
+        var second = blocks.FirstOrDefault(b => b.Text.Contains("Segundo parrafo"));
+        var title = blocks.FirstOrDefault(b => b.Text.Contains("Titulo centrado"));
+        check("detectar párrafo de 4 líneas", first is not null && first.LineCount == 4 && first.Text.Contains("cuarta linea"),
+            $"líneas={first?.LineCount} texto='{first?.Text}'");
+        check("separar párrafos distintos", second is not null && first is not null && !first.Text.Contains("Segundo"),
+            $"bloques={blocks.Count}");
+        check("detectar título centrado", title is not null && title.Align == TextAlign.Center && title.Bold,
+            $"alineación={title?.Align} negrita={title?.Bold}");
+        if (first is null || second is null || title is null) return;
+
+        // Reescribir el párrafo con más texto: debe recolocarse en más líneas, mismo margen izquierdo
+        string longer = first.Text + " Texto añadido al final para comprobar que el párrafo se recoloca solo en varias líneas, como en un procesador de textos.";
+        var layout = new TextLayout(longer, first.Origin, first.Width, first.FontSize, first.LineSpacing, first.Family,
+            first.Bold, first.Italic, first.Color, first.Align, first.Ux, first.Uy);
+        int expected = doc.CountLayoutLines(layout, 0);
+        doc.ReplaceTextBlock(0, first.ObjectIndices, layout);
+        var after = doc.GetTextBlocks(0);
+        var rewritten = after.FirstOrDefault(b => b.Text.Contains("procesador de textos"));
+        check("recolocar párrafo", rewritten is not null && rewritten.LineCount == expected && expected > 4 &&
+                                   Math.Abs(rewritten.Origin.X - first.Origin.X) < 1 &&
+                                   rewritten.Text.Contains("primera linea") && !rewritten.Text.Contains("Segundo"),
+            $"líneas={rewritten?.LineCount} esperadas={expected} x={rewritten?.Origin.X:0.#}/{first.Origin.X:0.#}");
+        check("texto recolocado buscable", doc.Search("procesador de textos", true, CancellationToken.None).Count == 1, "");
+
+        // Cambiar el título conservando centrado y negrita
+        var titleLayout = new TextLayout("Titulo cambiado y mas largo", title.Origin, title.Width, title.FontSize,
+            title.LineSpacing, title.Family, title.Bold, title.Italic, title.Color, title.Align, title.Ux, title.Uy);
+        doc.ReplaceTextBlock(0, title.ObjectIndices, titleLayout);
+        var newTitle = doc.GetTextBlocks(0).FirstOrDefault(b => b.Text.Contains("Titulo cambiado"));
+        double center = newTitle is null ? 0 : (newTitle.Bounds.Left + newTitle.Bounds.Right) / 2;
+        check("título sigue centrado y en negrita", newTitle is not null && newTitle.Bold && Math.Abs(center - 0.5) < 0.02,
+            $"centro={center:0.000} negrita={newTitle?.Bold}");
+
+        // Texto nuevo en una página
+        doc.ReplaceTextBlock(0, Array.Empty<int>(), new TextLayout("Linea nueva\nSegunda linea nueva", new Point(72, 200),
+            300, 12, 15, FontChoice.Serif, false, true, Colors.DarkBlue, TextAlign.Left, new Vector(1, 0), new Vector(0, 1)));
+        var added = doc.GetTextBlocks(0).FirstOrDefault(b => b.Text.Contains("Linea nueva"));
+        check("añadir bloque de texto", added is not null && added.LineCount == 2 && added.Italic && added.Family == FontChoice.Serif,
+            $"líneas={added?.LineCount} cursiva={added?.Italic} familia={added?.Family}");
+
+        // Fuente original: si las letras ya existen en la fuente del PDF, se reutiliza
+        var secondNow = doc.GetTextBlocks(0).First(b => b.Text.Contains("Segundo parrafo"));
+        TextLayout Keep(string text) => new(text, secondNow.Origin, secondNow.Width, secondNow.FontSize, secondNow.LineSpacing,
+            secondNow.Family, secondNow.Bold, secondNow.Italic, secondNow.Color, secondNow.Align, secondNow.Ux, secondNow.Uy,
+            SystemFamily: secondNow.InstalledFamily, KeepOriginalFont: true, OriginalObjectIndex: secondNow.MainObjectIndex,
+            OriginalChars: secondNow.OriginalChars, OriginalFontName: secondNow.OriginalFontName);
+        string usedOriginal = doc.ReplaceTextBlock(0, secondNow.ObjectIndices, Keep("Segundo parrafo separado por dos lineas"));
+        var keptBlock = doc.GetTextBlocks(0).FirstOrDefault(b => b.Text.Contains("dos lineas"));
+        check("reutilizar la fuente original", usedOriginal.Contains("original") && keptBlock is not null &&
+                                                keptBlock.OriginalFontName == secondNow.OriginalFontName,
+            $"fuente='{usedOriginal}' antes={secondNow.OriginalFontName} después={keptBlock?.OriginalFontName}");
+
+        // Letras que no están en la fuente original: se usa la fuente equivalente de Windows
+        if (keptBlock is not null)
+        {
+            secondNow = keptBlock;
+            string usedSystem = doc.ReplaceTextBlock(0, keptBlock.ObjectIndices, Keep("Ñandú y café: 25 € ¿qué tal?"));
+            var sysBlock = doc.GetTextBlocks(0).FirstOrDefault(b => b.Text.Contains("Ñandú"));
+            check("fuente de Windows para letras nuevas", usedSystem.Contains("Arial") && sysBlock is not null &&
+                                                          sysBlock.OriginalFontName.Contains("Arial") &&
+                                                          doc.Search("¿qué tal?", true, CancellationToken.None).Count == 1,
+                $"fuente='{usedSystem}' nombre={sysBlock?.OriginalFontName} texto='{sysBlock?.Text}'");
+        }
+
+        // Instantánea para deshacer
+        byte[] snapshot = doc.SaveToBytes();
+        using var restored = PdfDocument.FromSnapshot(snapshot, doc);
+        check("instantánea (deshacer)", restored.PageCount == doc.PageCount &&
+            restored.Search("procesador de textos", true, CancellationToken.None).Count == 1 && restored.IsModified, "");
+    }
+
+    // ------------------------------------------------------------------ firma
+
+    /// <summary>Rellenar un formulario: texto con tildes, casilla y lista; el valor sobrevive a guardar y reabrir.</summary>
+    private static void RunFormTests(string folder, Action<string, bool, string> check)
+    {
+        string path = Path.Combine(folder, "formulario.pdf");
+        SamplePdf.WriteForm(path);
+        using var doc = PdfDocument.Open(path);
+        var fields = doc.GetFormFields(0);
+        check("detectar campos de formulario", doc.HasForm && fields.Count == 3 &&
+                                               fields.Any(f => f.Kind == FormFieldKind.Text && f.Name == "nombre") &&
+                                               fields.Any(f => f.Kind == FormFieldKind.CheckBox && !f.Checked) &&
+                                               fields.Any(f => f.Kind == FormFieldKind.ComboBox && f.Options.Count == 3 && f.SelectedOption == 0),
+            string.Join("; ", fields.Select(f => $"{f.Kind} {f.Name}='{f.Value}' {f.Bounds}")));
+        if (fields.Count != 3) return;
+
+        var text = fields.First(f => f.Kind == FormFieldKind.Text);
+        var box = fields.First(f => f.Kind == FormFieldKind.CheckBox);
+        var combo = fields.First(f => f.Kind == FormFieldKind.ComboBox);
+        var before = doc.RenderPage(0, 595, 842)!;
+        doc.SetFieldText(0, text.AnnotIndex, "José Pérez Núñez");
+        doc.ClickField(0, box.AnnotIndex);
+        doc.SelectFieldOption(0, combo.AnnotIndex, 2);
+        var after = doc.RenderPage(0, 595, 842)!;
+        var b = text.Bounds;
+        int inkBefore = InkIn(before, b.X + 0.005, b.Y + 0.003, b.Right - 0.005, b.Bottom - 0.003);
+        int inkAfter = InkIn(after, b.X + 0.005, b.Y + 0.003, b.Right - 0.005, b.Bottom - 0.003);
+        var now = doc.GetFormFields(0);
+        check("rellenar campos (texto, casilla, lista)",
+            now.First(f => f.AnnotIndex == text.AnnotIndex).Value == "José Pérez Núñez" &&
+            now.First(f => f.AnnotIndex == box.AnnotIndex).Checked &&
+            now.First(f => f.AnnotIndex == combo.AnnotIndex).Value == "Granada" &&
+            inkAfter > inkBefore + 100,
+            string.Join("; ", now.Select(f => $"{f.Name}='{f.Value}' marcado={f.Checked}")) + $" tinta {inkBefore}→{inkAfter}");
+
+        string saved = Path.Combine(folder, "formulario_relleno.pdf");
+        doc.Save(saved);
+        using var reopened = PdfDocument.Open(saved);
+        var again = reopened.GetFormFields(0);
+        check("formulario relleno tras guardar y abrir",
+            again.Any(f => f.Value == "José Pérez Núñez") && again.Any(f => f.Kind == FormFieldKind.CheckBox && f.Checked) &&
+            again.Any(f => f.Value == "Granada"),
+            string.Join("; ", again.Select(f => $"{f.Name}='{f.Value}' marcado={f.Checked}")));
+    }
+
+    [System.Runtime.InteropServices.DllImport("ole32.dll")]
+    private static extern int CreateStreamOnHGlobal(IntPtr hGlobal, bool deleteOnRelease, out System.Runtime.InteropServices.ComTypes.IStream stream);
+
+    [System.Runtime.InteropServices.DllImport("gdi32.dll")]
+    private static extern bool DeleteObject(IntPtr handle);
+
+    /// <summary>
+    /// Componente del Explorador (miniaturas y vista previa): se carga como lo haría Windows, pero sin registrarlo,
+    /// y se pide la miniatura de un PDF de prueba.
+    /// </summary>
+    private static void RunPreviewTests(string folder, Action<string, bool, string> check)
+    {
+        string dir = Path.Combine(AppContext.BaseDirectory, "preview");
+        string dll = Path.Combine(dir, "Pliego.Preview.dll");
+        bool files = File.Exists(dll) && File.Exists(Path.Combine(dir, "Pliego.Preview.comhost.dll")) &&
+                     File.Exists(Path.Combine(dir, "pdfium.dll")) && File.Exists(Path.Combine(dir, "Pliego.Preview.runtimeconfig.json"));
+        check("componente de vista previa del Explorador", files, dir);
+        if (!files) return;
+
+        var context = new System.Runtime.Loader.AssemblyLoadContext("vista-previa", isCollectible: false);
+        var assembly = context.LoadFromAssemblyPath(dll);
+        var type = assembly.GetType("Pliego.Preview.PdfThumbnailProvider")!;
+        object provider = Activator.CreateInstance(type)!;
+        byte[] pdf = File.ReadAllBytes(Path.Combine(folder, "muestra.pdf"));
+        CreateStreamOnHGlobal(IntPtr.Zero, true, out var stream);
+        stream.Write(pdf, pdf.Length, IntPtr.Zero);
+        stream.Seek(0, 0, IntPtr.Zero);
+        type.GetMethod("Initialize", new[] { typeof(System.Runtime.InteropServices.ComTypes.IStream), typeof(uint) })!
+            .Invoke(provider, new object[] { stream, 0u });
+        var args = new object?[] { 256u, IntPtr.Zero, 0u };
+        type.GetMethod("GetThumbnail")!.Invoke(provider, args);
+        IntPtr hbitmap = (IntPtr)args[1]!;
+        BitmapSource? thumb = null;
+        if (hbitmap != IntPtr.Zero)
+        {
+            thumb = System.Windows.Interop.Imaging.CreateBitmapSourceFromHBitmap(hbitmap, IntPtr.Zero, Int32Rect.Empty,
+                BitmapSizeOptions.FromEmptyOptions());
+            DeleteObject(hbitmap);
+        }
+        int ink = thumb is null ? 0 : InkIn(thumb, 0, 0, 1, 1);
+        check("miniatura de PDF para el Explorador", thumb is not null && Math.Max(thumb.PixelWidth, thumb.PixelHeight) == 256 && ink > 200,
+            $"{thumb?.PixelWidth}x{thumb?.PixelHeight} tinta={ink}");
+
+        // Un archivo que no es PDF no debe tumbar el Explorador: tiene que dar un error controlado
+        var bad = Activator.CreateInstance(type)!;
+        CreateStreamOnHGlobal(IntPtr.Zero, true, out var badStream);
+        var junk = System.Text.Encoding.ASCII.GetBytes("esto no es un pdf");
+        badStream.Write(junk, junk.Length, IntPtr.Zero);
+        badStream.Seek(0, 0, IntPtr.Zero);
+        type.GetMethod("Initialize", new[] { typeof(System.Runtime.InteropServices.ComTypes.IStream), typeof(uint) })!
+            .Invoke(bad, new object[] { badStream, 0u });
+        bool controlled;
+        try
+        {
+            type.GetMethod("GetThumbnail")!.Invoke(bad, new object?[] { 256u, IntPtr.Zero, 0u });
+            controlled = false;
+        }
+        catch (System.Reflection.TargetInvocationException ex) when (ex.InnerException is InvalidDataException or System.Runtime.InteropServices.COMException)
+        {
+            controlled = true;
+        }
+        check("miniatura de un archivo dañado (error controlado)", controlled, "");
+    }
+
+    /// <summary>Clasificación de certificados (persona, representante, sello, caducado, sin clave) y lista de los del equipo.</summary>
+    private static void RunCertificateTests(Action<string, bool, string> check, Action<string> info)
+    {
+        using var caKey = RSA.Create(2048);
+        var caRequest = new CertificateRequest("CN=AC PRUEBAS PLIEGO, O=PRUEBAS, C=ES", caKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        caRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+        using var ca = caRequest.CreateSelfSigned(DateTimeOffset.Now.AddYears(-2), DateTimeOffset.Now.AddYears(5));
+
+        CertificateEntry Issue(string subject, DateTimeOffset from, DateTimeOffset to, bool withKey = true, string[]? policies = null)
+        {
+            var key = RSA.Create(2048);
+            var request = new CertificateRequest(subject, key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+            request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature | X509KeyUsageFlags.NonRepudiation, true));
+            if (policies is not null)
+            {
+                var writer = new System.Formats.Asn1.AsnWriter(System.Formats.Asn1.AsnEncodingRules.DER);
+                using (writer.PushSequence())
+                    foreach (var policy in policies)
+                        using (writer.PushSequence())
+                            writer.WriteObjectIdentifier(policy);
+                request.CertificateExtensions.Add(new X509Extension("2.5.29.32", writer.Encode(), false));
+            }
+            byte[] serial = Guid.NewGuid().ToByteArray();
+            serial[0] &= 0x7F;
+            var issued = request.Create(ca, from, to, serial);
+            return CertificateCatalog.Describe(withKey ? issued.CopyWithPrivateKey(key) : issued);
+        }
+
+        var now = DateTimeOffset.Now;
+        var personal = Issue("OID.2.5.4.42=ANA, OID.2.5.4.4=GARCIA LOPEZ, OID.2.5.4.5=IDCES-12345678Z, CN=GARCIA LOPEZ ANA - 12345678Z, C=ES",
+            now.AddDays(-10), now.AddYears(1));
+        check("certificado de persona física", personal.Kind == CertificateKind.Personal && personal.Usable && personal.Holder == "Ana Garcia Lopez",
+            $"{personal.KindLabel} / {personal.Holder} / {personal.Problem}");
+
+        var representative = Issue("OID.2.5.4.42=ANA, OID.2.5.4.4=GARCIA LOPEZ, OID.2.5.4.5=IDCES-12345678Z, " +
+                                   "CN=12345678Z ANA GARCIA LOPEZ (R: B12345678), OID.2.5.4.97=VATES-B12345678, O=EMPRESA DE PRUEBAS SL, C=ES",
+            now.AddDays(-10), now.AddYears(1), policies: new[] { "1.3.6.1.4.1.5734.3.11.1" });
+        check("certificado de representante de empresa", representative.Kind == CertificateKind.Representative && representative.Usable &&
+                                                         representative.Organization == "EMPRESA DE PRUEBAS SL" && representative.Holder == "Ana Garcia Lopez",
+            $"{representative.KindLabel} / {representative.Holder} / {representative.Organization}");
+
+        var seal = Issue("CN=EMPRESA DE PRUEBAS SL, OID.2.5.4.97=VATES-B12345678, O=EMPRESA DE PRUEBAS SL, C=ES",
+            now.AddDays(-10), now.AddYears(1), policies: new[] { "0.4.0.194112.1.1" });
+        check("certificado de sello de empresa", seal.Kind == CertificateKind.CompanySeal && seal.Usable, $"{seal.KindLabel} / {seal.Holder}");
+
+        var oldCompany = Issue("CN=ENTIDAD EMPRESA DE PRUEBAS SL - CIF B12345678 - NOMBRE GARCIA LOPEZ ANA - NIF 12345678Z, OU=FNMT Clase 2 CA, O=FNMT, C=ES",
+            now.AddDays(-10), now.AddYears(1));
+        check("certificado de empresa (formato antiguo FNMT)", oldCompany.Kind == CertificateKind.Representative &&
+                                                               oldCompany.Holder == "Garcia Lopez Ana" && oldCompany.Organization == "EMPRESA DE PRUEBAS SL",
+            $"{oldCompany.KindLabel} / {oldCompany.Holder} / {oldCompany.Organization}");
+
+        var expired = Issue("CN=CADUCADO PRUEBA - 12345678Z, C=ES", now.AddYears(-2), now.AddDays(-1));
+        check("detectar certificado caducado", !expired.Usable && expired.Problem!.StartsWith("Caducado"), expired.Problem ?? "");
+
+        var noKey = Issue("CN=SIN CLAVE PRUEBA - 12345678Z, C=ES", now.AddDays(-10), now.AddYears(1), withKey: false);
+        check("detectar certificado sin clave privada", !noKey.Usable && noKey.Problem!.StartsWith("Falta la clave"), noKey.Problem ?? "");
+
+        // Diagnóstico: qué hay realmente en este equipo
+        var errors = new List<string>();
+        var all = CertificateCatalog.LoadAll(errors);
+        info($"certificados en el equipo: {all.Count}, válidos para firmar: {all.Count(e => e.Usable)}");
+        foreach (var entry in all)
+            info($"  [{(entry.Usable ? "OK" : "NO")}] {entry.KindLabel} | {entry.Holder}{(entry.Organization is null ? "" : " | " + entry.Organization)} | " +
+                 $"{entry.Issuer} | {entry.StoreLabel} | caduca {entry.NotAfter:dd/MM/yyyy}{(entry.Usable ? "" : " | " + entry.Problem)}");
+        foreach (var error in errors) info("  aviso: " + error);
+    }
+
+    private static void RunSigningTests(string folder, Action<string, bool, string> check)
+    {
+        using var rsa = RSA.Create(2048);
+        var request = new CertificateRequest("CN=Prueba Pliego, O=Pruebas", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        request.CertificateExtensions.Add(new X509KeyUsageExtension(
+            X509KeyUsageFlags.DigitalSignature | X509KeyUsageFlags.NonRepudiation, true));
+        using var temp = request.CreateSelfSigned(DateTimeOffset.Now.AddDays(-1), DateTimeOffset.Now.AddYears(1));
+        using var cert = X509CertificateLoader.LoadPkcs12(temp.Export(X509ContentType.Pfx, "x"), "x",
+            X509KeyStorageFlags.Exportable | X509KeyStorageFlags.EphemeralKeySet);
+
+        // 0) Nombre del sello sin DNI, como en los certificados de la FNMT
+        using (var rsa2 = RSA.Create(2048))
+        {
+            var fnmtLike = new CertificateRequest(
+                "OID.2.5.4.42=PRUEBA, OID.2.5.4.4=GARCIA PEREZ, OID.2.5.4.5=IDCES-12345678Z, CN=GARCIA PEREZ PRUEBA - 12345678Z, C=ES",
+                rsa2, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)
+                .CreateSelfSigned(DateTimeOffset.Now.AddDays(-1), DateTimeOffset.Now.AddDays(1));
+            var cnOnly = new CertificateRequest("CN=GARCIA PEREZ JUAN - 12345678Z", rsa2, HashAlgorithmName.SHA256,
+                RSASignaturePadding.Pkcs1).CreateSelfSigned(DateTimeOffset.Now.AddDays(-1), DateTimeOffset.Now.AddDays(1));
+            string n1 = PdfSigner.FriendlyName(fnmtLike), n2 = PdfSigner.FriendlyName(cnOnly);
+            check("nombre del sello sin DNI", n1 == "Prueba Garcia Perez" && n2 == "Garcia Perez Juan" &&
+                                              PdfSigner.TaxId(fnmtLike) == "12345678Z",
+                $"'{n1}' / '{n2}' / NIF={PdfSigner.TaxId(fnmtLike)}");
+        }
+
+        // 1) Firma visible con firma manuscrita sobre un PDF generado por PDFium (xref clásico)
+        byte[] original = File.ReadAllBytes(Path.Combine(folder, "editado.pdf"));
+        var handwriting = ImageImport.LoadForPlacement(Path.Combine(folder, "imagen.png"), 600).Pixels;
+        byte[] signed1 = PdfSigner.Sign(original, cert, new SignatureRequest
+        {
+            PageIndex = 0,
+            Rectangle = new double[] { 72, 72, 312, 134 },
+            Reason = "Conformidad con el presupuesto",
+            Location = "Málaga",
+            Handwriting = handwriting
+        });
+        File.WriteAllBytes(Path.Combine(folder, "firmado1.pdf"), signed1);
+        var checks1 = PdfSigner.Verify(signed1);
+        check("firmar", checks1.Count == 1 && checks1[0].IntegrityOk && checks1[0].CoversWholeDocument,
+            $"firmas={checks1.Count} {Describe(checks1)}");
+        using (var doc = PdfDocument.Open(Path.Combine(folder, "firmado1.pdf")))
+        {
+            var stamp = doc.RenderPage(0, 595, 842)!;
+            check("PDFium reconoce la firma", doc.SignatureCount == 1 && doc.PageCount == 5,
+                $"firmas={doc.SignatureCount} páginas={doc.PageCount}");
+            check("sello visible dibujado", InkIn(stamp, 0.13, 0.85, 0.5, 0.9) > 200, $"tinta={InkIn(stamp, 0.13, 0.85, 0.5, 0.9)}");
+        }
+
+        // 2) Segunda firma: la primera debe seguir siendo válida
+        byte[] signed2 = PdfSigner.Sign(signed1, cert, new SignatureRequest { PageIndex = 1, Rectangle = new double[] { 300, 72, 520, 130 } });
+        File.WriteAllBytes(Path.Combine(folder, "firmado2.pdf"), signed2);
+        var checks2 = PdfSigner.Verify(signed2);
+        check("segunda firma", checks2.Count == 2 && checks2.All(c => c.IntegrityOk) &&
+                               !checks2[0].CoversWholeDocument && checks2[1].CoversWholeDocument,
+            Describe(checks2));
+        using (var doc = PdfDocument.Open(Path.Combine(folder, "firmado2.pdf")))
+            check("PDFium reconoce 2 firmas", doc.SignatureCount == 2, $"firmas={doc.SignatureCount}");
+
+        // 3) Manipular el contenido firmado debe invalidar la firma
+        byte[] tampered = (byte[])signed2.Clone();
+        int at = IndexOf(tampered, Encoding.ASCII.GetBytes("Factura editada"));
+        if (at < 0) at = IndexOf(tampered, Encoding.ASCII.GetBytes("/MediaBox"));
+        tampered[at + 2] ^= 0x01;
+        var checks3 = PdfSigner.Verify(tampered);
+        check("detectar manipulación", checks3.Count == 2 && checks3.All(c => !c.IntegrityOk), Describe(checks3));
+
+        // 3b) Sello de tiempo (necesita internet: si no hay conexión se indica como OMITIDA)
+        try
+        {
+            byte[] stamped = PdfSigner.Sign(original, cert, new SignatureRequest
+            {
+                PageIndex = 0,
+                TimestampUrl = SignDialog.DefaultTimestampUrl
+            });
+            File.WriteAllBytes(Path.Combine(folder, "firmado_sello_tiempo.pdf"), stamped);
+            var tsChecks = PdfSigner.Verify(stamped);
+            check("sello de tiempo", tsChecks.Count == 1 && tsChecks[0].IntegrityOk && tsChecks[0].TimestampValid == true &&
+                                     tsChecks[0].TimestampTime is { } t && Math.Abs((t - DateTimeOffset.Now).TotalMinutes) < 10,
+                $"hora={tsChecks.FirstOrDefault()?.TimestampTime} tsa={tsChecks.FirstOrDefault()?.TimestampAuthority}");
+        }
+        catch (TimestampException ex)
+        {
+            check("sello de tiempo (OMITIDA: sin conexión)", true, ex.Message);
+        }
+
+        // 3c) Validación a largo plazo (DSS)
+        string ltvSource = File.Exists(Path.Combine(folder, "firmado_sello_tiempo.pdf"))
+            ? Path.Combine(folder, "firmado_sello_tiempo.pdf")
+            : Path.Combine(folder, "firmado1.pdf");
+        var (withLtv, added) = PdfLtv.AddValidationInfo(File.ReadAllBytes(ltvSource));
+        File.WriteAllBytes(Path.Combine(folder, "firmado_ltv.pdf"), withLtv);
+        var ltvChecks = PdfSigner.Verify(withLtv);
+        var summary = PdfLtv.Summary(withLtv);
+        using (var doc = PdfDocument.Open(Path.Combine(folder, "firmado_ltv.pdf")))
+            check("LTV (DSS) sin romper la firma", ltvChecks.Count >= 1 && ltvChecks.All(c => c.IntegrityOk) &&
+                summary is { Certificates: > 0 } && doc.SignatureCount == ltvChecks.Count,
+                $"certificados={summary?.Certificates} CRL={summary?.Crls} (de {Path.GetFileName(ltvSource)})");
+
+        // 4) PDF con object streams y xref en stream (como los de Acrobat)
+        string compressed = Path.Combine(folder, "comprimido.pdf");
+        SamplePdf.WriteCompressed(compressed, 3);
+        using (var doc = PdfDocument.Open(compressed))
+            check("abrir PDF con object streams", doc.PageCount == 3 &&
+                doc.Search("contrato", false, CancellationToken.None).Count == 2, $"páginas={doc.PageCount}");
+        byte[] signed3 = PdfSigner.Sign(File.ReadAllBytes(compressed), cert, new SignatureRequest { PageIndex = 2 });
+        File.WriteAllBytes(Path.Combine(folder, "comprimido_firmado.pdf"), signed3);
+        var checks4 = PdfSigner.Verify(signed3);
+        using (var doc = PdfDocument.Open(Path.Combine(folder, "comprimido_firmado.pdf")))
+            check("firmar PDF con object streams (invisible)", checks4.Count == 1 && checks4[0].IntegrityOk &&
+                doc.SignatureCount == 1 && doc.PageCount == 3, Describe(checks4));
+    }
+
+    private static string Describe(IEnumerable<SignatureCheck> checks) =>
+        string.Join(" | ", checks.Select(c => $"{c.Signer}: íntegra={c.IntegrityOk} completa={c.CoversWholeDocument} {c.Problem}"));
+
+    private static int IndexOf(byte[] data, byte[] pattern) => data.AsSpan().IndexOf(pattern);
+
+    /// <summary>Píxeles oscuros dentro de un rectángulo normalizado.</summary>
+    /// <summary>Estirar, voltear, girar y cambiar el orden de imágenes (también en una página girada).</summary>
+    private static void RunImageTransformTests(PdfDocument doc, string folder, Action<string, bool, string> check)
+    {
+        PageImageInfo Near(int page, double x, double y) =>
+            doc.GetImageObjects(page).OrderBy(i => Math.Abs(i.Bounds.X - x) + Math.Abs(i.Bounds.Y - y)).First();
+        bool Close(Rect a, Rect b) => Math.Abs(a.X - b.X) < 0.01 && Math.Abs(a.Y - b.Y) < 0.01 &&
+                                      Math.Abs(a.Width - b.Width) < 0.01 && Math.Abs(a.Height - b.Height) < 0.01;
+
+        var image = Near(2, 0.1, 0.6);
+        var stretched = new Rect(0.1, 0.6, 0.5, 0.1);
+        doc.MapObjects(2, new[] { image.Index }, image.Bounds, stretched);
+        image = Near(2, 0.1, 0.6);
+        check("estirar imagen (sin mantener proporción)", Close(image.Bounds, stretched), $"{image.Bounds}");
+
+        // Voltear horizontal: el rectángulo azul (arriba a la izquierda en la imagen) pasa a la derecha
+        var target = new Rect(0.1, 0.6, 0.4, 0.2);
+        doc.MapObjects(2, new[] { image.Index }, image.Bounds, target);
+        image = Near(2, 0.1, 0.6);
+        int BlueIn(BitmapSource bmp, Rect r)
+        {
+            var converted = new FormatConvertedBitmap(bmp, PixelFormats.Bgr32, null, 0);
+            int w = converted.PixelWidth, h = converted.PixelHeight, stride = w * 4;
+            var data = new byte[stride * h];
+            converted.CopyPixels(data, stride, 0);
+            int count = 0;
+            for (int y = (int)(r.Top * h); y < (int)(r.Bottom * h); y++)
+                for (int x = (int)(r.Left * w); x < (int)(r.Right * w); x++)
+                {
+                    int i = y * stride + x * 4;
+                    if (data[i] > data[i + 2] + 40) count++;
+                }
+            return count;
+        }
+        var leftHalf = new Rect(0.11, 0.61, 0.18, 0.08);
+        var rightHalf = new Rect(0.31, 0.61, 0.18, 0.08);
+        var page = doc.RenderPage(2, 595, 842)!;
+        int blueLeft = BlueIn(page, leftHalf), blueRight = BlueIn(page, rightHalf);
+        doc.MapObjects(2, new[] { image.Index }, image.Bounds, image.Bounds, flipHorizontal: true);
+        page = doc.RenderPage(2, 595, 842)!;
+        int blueLeft2 = BlueIn(page, leftHalf), blueRight2 = BlueIn(page, rightHalf);
+        image = Near(2, 0.1, 0.6);
+        check("voltear imagen", blueLeft > blueRight * 3 && blueRight2 > blueLeft2 * 3 && Close(image.Bounds, target),
+            $"azul izq/der antes={blueLeft}/{blueRight} después={blueLeft2}/{blueRight2} {image.Bounds}");
+
+        // Girar 90°: ancho y alto (en puntos) se intercambian
+        var before = image.Bounds;
+        var center = new Point(before.X + before.Width / 2, before.Y + before.Height / 2);
+        doc.RotateObjects(2, new[] { image.Index }, center, clockwise: true);
+        var rotated = Near(2, center.X - before.Height * 842 / 595 / 2, center.Y - before.Width * 595 / 842 / 2).Bounds;
+        double wPt = rotated.Width * 595, hPt = rotated.Height * 842;
+        check("girar imagen 90°", Math.Abs(wPt - before.Height * 842) < 3 && Math.Abs(hPt - before.Width * 595) < 3 &&
+                                  Math.Abs(rotated.X + rotated.Width / 2 - center.X) < 0.01,
+            $"{before} → {rotated}");
+        doc.RotateObjects(2, new[] { Near(2, rotated.X, rotated.Y).Index }, center, clockwise: false);
+        image = Near(2, 0.1, 0.6);
+        check("girar imagen y volver", Close(image.Bounds, target), $"{image.Bounds}");
+
+        // Orden: una segunda imagen encima; enviarla al fondo la deja la primera de la lista.
+        // Antes se unen los flujos de contenido de la página (PDFium no reordena entre flujos distintos).
+        doc.PlaceImage(2, ImageImport.LoadForPlacement(Path.Combine(folder, "imagen.png")), 0.2, 0.65, 0.2, 0.1);
+        var merged = ContentMerger.MergePageContents(doc.SaveToBytes(), 2);
+        using (var copy = merged is null ? null : PdfDocument.FromSnapshot(merged, doc))
+        {
+            var d = copy ?? doc;
+            PageImageInfo NearIn(double x, double y) =>
+                d.GetImageObjects(2).OrderBy(i => Math.Abs(i.Bounds.X - x) + Math.Abs(i.Bounds.Y - y)).First();
+            var top = NearIn(0.2, 0.65);
+            d.ReorderObjects(2, new[] { top.Index }, toFront: false);
+            var back = NearIn(0.2, 0.65);
+            // Comprobar que el orden sobrevive a guardar y volver a abrir
+            using (var reopened = PdfDocument.FromSnapshot(d.SaveToBytes(), d))
+            {
+                var backAfterSave = reopened.GetImageObjects(2).OrderBy(i => Math.Abs(i.Bounds.X - 0.2) + Math.Abs(i.Bounds.Y - 0.65)).First();
+                d.ReorderObjects(2, new[] { back.Index }, toFront: true);
+                var front = NearIn(0.2, 0.65);
+                check("enviar al fondo / traer al frente", merged is not null && back.Index == 0 && backAfterSave.Index == 0 &&
+                                                           front.Index == top.Index && Close(front.Bounds, top.Bounds),
+                    $"flujos unidos={merged is not null} índice {top.Index} → fondo {back.Index} (tras guardar {backAfterSave.Index}) → frente {front.Index}");
+            }
+        }
+        doc.DeleteObjects(2, new[] { Near(2, 0.2, 0.65).Index });
+
+        // En una página girada 90°: estirar sigue haciendo lo que se ve en pantalla
+        doc.RotatePages(new[] { 2 }, 1);
+        image = doc.GetImageObjects(2).OrderByDescending(i => i.Bounds.Width * i.Bounds.Height).First();
+        var want = new Rect(0.2, 0.2, 0.3, 0.15);
+        doc.MapObjects(2, new[] { image.Index }, image.Bounds, want);
+        var got = doc.GetImageObjects(2).OrderBy(i => Math.Abs(i.Bounds.X - 0.2) + Math.Abs(i.Bounds.Y - 0.2)).First().Bounds;
+        check("estirar imagen en página girada", Close(got, want), $"{got}");
+        doc.RotatePages(new[] { 2 }, -1);
+    }
+
+    private static int InkIn(BitmapSource bitmap, double x0, double y0, double x1, double y1)
+    {
+        var converted = new FormatConvertedBitmap(bitmap, PixelFormats.Bgr32, null, 0);
+        int width = converted.PixelWidth, height = converted.PixelHeight, stride = width * 4;
+        var data = new byte[stride * height];
+        converted.CopyPixels(data, stride, 0);
+        int count = 0;
+        for (int y = (int)(y0 * height); y < (int)(y1 * height); y++)
+            for (int x = (int)(x0 * width); x < (int)(x1 * width); x++)
+            {
+                int i = y * stride + x * 4;
+                if (data[i] < 220 || data[i + 1] < 220 || data[i + 2] < 220) count++;
+            }
+        return count;
+    }
+
+    private static bool IsNormalized(Rect r) =>
+        r.X >= 0 && r.Y >= 0 && r.Width > 0 && r.Height > 0 && r.Right <= 1.001 && r.Bottom <= 1.001;
+
+    private static int FirstPageWith(PdfDocument doc, string text) =>
+        doc.Search(text, true, CancellationToken.None).Select(h => h.PageIndex).DefaultIfEmpty(-1).First();
+
+    /// <summary>True si el bitmap tiene algo dibujado (no es todo blanco).</summary>
+    private static bool HasInk(BitmapSource bitmap)
+    {
+        var converted = new FormatConvertedBitmap(bitmap, PixelFormats.Bgr32, null, 0);
+        int stride = converted.PixelWidth * 4;
+        var data = new byte[stride * converted.PixelHeight];
+        converted.CopyPixels(data, stride, 0);
+        int dark = 0;
+        for (int i = 0; i < data.Length; i += 4)
+            if (data[i] < 200 || data[i + 1] < 200 || data[i + 2] < 200) dark++;
+        return dark > 50;
+    }
+
+    private static void WriteTestImage(string path, bool jpeg)
+    {
+        var visual = new DrawingVisual();
+        using (var dc = visual.RenderOpen())
+        {
+            if (jpeg) dc.DrawRectangle(Brushes.White, null, new Rect(0, 0, 900, 600));
+            dc.DrawRectangle(Brushes.SteelBlue, null, new Rect(40, 40, 400, 250));
+            dc.DrawEllipse(Brushes.OrangeRed, null, new Point(620, 330), 180, 180);
+            var text = new FormattedText(jpeg ? "Foto de prueba" : "Imagen PNG", System.Globalization.CultureInfo.InvariantCulture,
+                FlowDirection.LeftToRight, new Typeface("Segoe UI"), 48, Brushes.Black, 1.0);
+            dc.DrawText(text, new Point(60, 480));
+        }
+        var bitmap = new RenderTargetBitmap(900, 600, 96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(visual);
+
+        BitmapEncoder encoder = jpeg ? new JpegBitmapEncoder { QualityLevel = 90 } : new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(bitmap));
+        using var stream = File.Create(path);
+        encoder.Save(stream);
+    }
+}
+
+/// <summary>Genera un PDF de texto sencillo, escrito a mano (útil para pruebas).</summary>
+internal static class SamplePdf
+{
+    private static string PageContent(int i)
+    {
+        var content = new StringBuilder();
+        content.Append($"BT /F1 28 Tf 72 760 Td (Pagina {i} de prueba) Tj ET\n");
+        content.Append("BT /F1 14 Tf 72 720 Td (Documento generado por la autoprueba de Pliego.) Tj ET\n");
+        if (i == 2 || i == 3)
+            content.Append("BT /F1 14 Tf 72 690 Td (Este texto incluye la palabra contrato para buscar.) Tj ET\n");
+        content.Append("0.2 0.4 0.8 rg 72 400 200 120 re f\n");
+        return content.ToString();
+    }
+
+    /// <summary>Página con un título centrado en negrita y dos párrafos (para probar la edición por párrafos).</summary>
+    public static void WriteParagraphs(string path)
+    {
+        var content = new StringBuilder();
+        // Título centrado: Helvetica-Bold 18 pt, ancho aproximado calculado con las métricas reales de la fuente
+        string title = "Titulo centrado";
+        double titleWidth = title.Sum(ch => HelveticaBoldWidth(ch)) * 18 / 1000.0;
+        content.Append($"BT /F2 18 Tf {((595 - titleWidth) / 2).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)} 770 Td ({title}) Tj ET\n");
+        string[] lines =
+        {
+            "Esta es la primera linea de un parrafo de prueba que ocupa",
+            "varias lineas seguidas con el mismo margen izquierdo y",
+            "el mismo interlineado, como en un documento de Word que",
+            "termina aqui en la cuarta linea del parrafo."
+        };
+        for (int i = 0; i < lines.Length; i++)
+            content.Append($"BT /F1 12 Tf 72 {700 - i * 15} Td ({lines[i]}) Tj ET\n");
+        content.Append("BT /F1 12 Tf 72 560 Td (Segundo parrafo separado por un espacio grande.) Tj ET\n");
+        content.Append("BT /F1 12 Tf 72 545 Td (Tiene dos lineas.) Tj ET\n");
+        string stream = content.ToString();
+
+        var objects = new SortedDictionary<int, string>
+        {
+            [1] = "<< /Type /Catalog /Pages 2 0 R >>",
+            [2] = "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            [3] = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> /Contents 4 0 R >>",
+            [4] = $"<< /Length {Encoding.ASCII.GetByteCount(stream)} >>\nstream\n{stream}endstream",
+            [5] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+            [6] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>"
+        };
+        var pdf = new StringBuilder("%PDF-1.7\n");
+        var offsets = new long[7];
+        foreach (var (id, body) in objects)
+        {
+            offsets[id] = pdf.Length;
+            pdf.Append($"{id} 0 obj\n{body}\nendobj\n");
+        }
+        long xref = pdf.Length;
+        pdf.Append("xref\n0 7\n0000000000 65535 f \n");
+        for (int id = 1; id < 7; id++) pdf.Append($"{offsets[id]:D10} 00000 n \n");
+        pdf.Append($"trailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n");
+        File.WriteAllBytes(path, Encoding.ASCII.GetBytes(pdf.ToString()));
+    }
+
+    /// <summary>Formulario sencillo: un campo de texto, una casilla y una lista desplegable.</summary>
+    public static void WriteForm(string path)
+    {
+        string content = "BT /F1 12 Tf 50 775 Td (Nombre:) Tj ET\nBT /F1 12 Tf 50 742 Td (Acepto:) Tj ET\nBT /F1 12 Tf 50 705 Td (Provincia:) Tj ET\n";
+        string on = "0 0 0 RG 1.5 w 2 2 m 12 12 l S 2 12 m 12 2 l S\n";
+        var objects = new SortedDictionary<int, string>
+        {
+            [1] = "<< /Type /Catalog /Pages 2 0 R /AcroForm 5 0 R >>",
+            [2] = "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            [3] = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 8 0 R >> >> /Contents 4 0 R /Annots [6 0 R 7 0 R 9 0 R] >>",
+            [4] = $"<< /Length {content.Length} >>\nstream\n{content}endstream",
+            [5] = "<< /Fields [6 0 R 7 0 R 9 0 R] /DA (/Helv 0 Tf 0 g) /DR << /Font << /Helv 8 0 R >> >> >>",
+            [6] = "<< /Type /Annot /Subtype /Widget /FT /Tx /T (nombre) /Rect [120 768 400 790] /P 3 0 R /DA (/Helv 12 Tf 0 g) /V () /F 4 /MK << /BC [0 0 0] >> >>",
+            [7] = "<< /Type /Annot /Subtype /Widget /FT /Btn /T (acepto) /Rect [120 738 134 752] /P 3 0 R /V /Off /AS /Off /F 4 /MK << /BC [0 0 0] >> /AP << /N << /Yes 10 0 R /Off 11 0 R >> >> >>",
+            [8] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+            [9] = "<< /Type /Annot /Subtype /Widget /FT /Ch /Ff 131072 /T (provincia) /Rect [120 698 300 718] /P 3 0 R /Opt [(Malaga) (Sevilla) (Granada)] /V (Malaga) /DA (/Helv 11 Tf 0 g) /F 4 /MK << /BC [0 0 0] >> >>",
+            [10] = $"<< /Type /XObject /Subtype /Form /BBox [0 0 14 14] /Length {on.Length} >>\nstream\n{on}endstream",
+            [11] = "<< /Type /XObject /Subtype /Form /BBox [0 0 14 14] /Length 0 >>\nstream\n\nendstream"
+        };
+        var pdf = new StringBuilder("%PDF-1.7\n");
+        var offsets = new long[12];
+        foreach (var (id, body) in objects)
+        {
+            offsets[id] = pdf.Length;
+            pdf.Append($"{id} 0 obj\n{body}\nendobj\n");
+        }
+        long xref = pdf.Length;
+        pdf.Append("xref\n0 12\n0000000000 65535 f \n");
+        for (int id = 1; id < 12; id++) pdf.Append($"{offsets[id]:D10} 00000 n \n");
+        pdf.Append($"trailer\n<< /Size 12 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n");
+        File.WriteAllBytes(path, Encoding.ASCII.GetBytes(pdf.ToString()));
+    }
+
+    // Anchos (1/1000 em) de Helvetica-Bold para las letras del título de prueba
+    private static int HelveticaBoldWidth(char c) => c switch
+    {
+        ' ' => 278, 'T' => 611, 'i' => 278, 't' => 333, 'u' => 611, 'l' => 278, 'o' => 611,
+        'c' => 556, 'e' => 556, 'n' => 611, 'r' => 389, 'a' => 556, 'd' => 611,
+        _ => 556
+    };
+
+    /// <summary>
+    /// Igual que <see cref="Write"/> pero con los diccionarios dentro de un object stream y la
+    /// tabla de referencias en un xref stream comprimido (formato habitual de Acrobat).
+    /// </summary>
+    public static void WriteCompressed(string path, int pageCount)
+    {
+        int objStmId = 4 + 2 * pageCount;
+        int xrefId = objStmId + 1;
+        var dictionaries = new SortedDictionary<int, string>
+        {
+            [1] = "<< /Type /Catalog /Pages 2 0 R >>",
+            [3] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
+        };
+        var kids = new List<string>();
+        for (int i = 1; i <= pageCount; i++)
+        {
+            int pageId = 3 + i, contentId = 3 + pageCount + i;
+            kids.Add($"{pageId} 0 R");
+            dictionaries[pageId] = $"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents {contentId} 0 R >>";
+        }
+        dictionaries[2] = $"<< /Type /Pages /Kids [{string.Join(" ", kids)}] /Count {pageCount} >>";
+
+        // Object stream: cabecera "num offset ..." + objetos
+        var body = new StringBuilder();
+        var header = new StringBuilder();
+        var indexInStream = new Dictionary<int, int>();
+        int k = 0;
+        foreach (var (id, text) in dictionaries)
+        {
+            header.Append($"{id} {body.Length} ");
+            body.Append(text).Append('\n');
+            indexInStream[id] = k++;
+        }
+        string headerText = header.ToString().TrimEnd() + "\n";
+        byte[] objStmData = Deflate(Encoding.ASCII.GetBytes(headerText + body));
+
+        var w = new PdfWriter();
+        w.Raw("%PDF-1.7\n%\u00e2\u00e3\u00cf\u00d3\n");
+        var offsets = new Dictionary<int, long>();
+        for (int i = 1; i <= pageCount; i++)
+        {
+            int contentId = 3 + pageCount + i;
+            byte[] content = Deflate(Encoding.ASCII.GetBytes(PageContent(i)));
+            offsets[contentId] = w.Position;
+            w.Raw($"{contentId} 0 obj\n<< /Length {content.Length} /Filter /FlateDecode >>\nstream\n");
+            w.Bytes(content);
+            w.Raw("\nendstream\nendobj\n");
+        }
+        offsets[objStmId] = w.Position;
+        w.Raw($"{objStmId} 0 obj\n<< /Type /ObjStm /N {dictionaries.Count} /First {Encoding.ASCII.GetByteCount(headerText)} /Length {objStmData.Length} /Filter /FlateDecode >>\nstream\n");
+        w.Bytes(objStmData);
+        w.Raw("\nendstream\nendobj\n");
+
+        long xrefOffset = w.Position;
+        offsets[xrefId] = xrefOffset;
+        var rows = new MemoryStream();
+        for (int id = 0; id <= xrefId; id++)
+        {
+            if (id == 0) Row(rows, 0, 0, 65535);
+            else if (indexInStream.TryGetValue(id, out int idx)) Row(rows, 2, objStmId, idx);
+            else Row(rows, 1, offsets[id], 0);
+        }
+        byte[] xrefData = Deflate(rows.ToArray());
+        w.Raw($"{xrefId} 0 obj\n<< /Type /XRef /Size {xrefId + 1} /W [1 4 2] /Root 1 0 R /Length {xrefData.Length} /Filter /FlateDecode >>\nstream\n");
+        w.Bytes(xrefData);
+        w.Raw($"\nendstream\nendobj\nstartxref\n{xrefOffset}\n%%EOF\n");
+        File.WriteAllBytes(path, w.ToArray());
+    }
+
+    private static void Row(MemoryStream rows, int type, long field2, int field3)
+    {
+        rows.WriteByte((byte)type);
+        for (int shift = 24; shift >= 0; shift -= 8) rows.WriteByte((byte)(field2 >> shift));
+        rows.WriteByte((byte)(field3 >> 8));
+        rows.WriteByte((byte)field3);
+    }
+
+    private static byte[] Deflate(byte[] data)
+    {
+        using var output = new MemoryStream();
+        using (var z = new System.IO.Compression.ZLibStream(output, System.IO.Compression.CompressionLevel.Optimal, leaveOpen: true))
+            z.Write(data, 0, data.Length);
+        return output.ToArray();
+    }
+
+    public static void Write(string path, int pageCount)
+    {
+        var objects = new SortedDictionary<int, string>
+        {
+            [1] = "<< /Type /Catalog /Pages 2 0 R >>",
+            [3] = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
+        };
+
+        var kids = new List<string>();
+        int next = 4;
+        for (int i = 1; i <= pageCount; i++)
+        {
+            int pageId = next++;
+            int contentId = next++;
+            kids.Add($"{pageId} 0 R");
+
+            var content = new StringBuilder();
+            content.Append($"BT /F1 28 Tf 72 760 Td (Pagina {i} de prueba) Tj ET\n");
+            content.Append("BT /F1 14 Tf 72 720 Td (Documento generado por la autoprueba de Pliego.) Tj ET\n");
+            if (i == 2 || i == 3)
+                content.Append("BT /F1 14 Tf 72 690 Td (Este texto incluye la palabra contrato para buscar.) Tj ET\n");
+            content.Append("0.2 0.4 0.8 rg 72 400 200 120 re f\n");
+            string stream = content.ToString();
+
+            objects[pageId] = $"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] " +
+                              $"/Resources << /Font << /F1 3 0 R >> >> /Contents {contentId} 0 R >>";
+            objects[contentId] = $"<< /Length {Encoding.ASCII.GetByteCount(stream)} >>\nstream\n{stream}endstream";
+        }
+        objects[2] = $"<< /Type /Pages /Kids [{string.Join(" ", kids)}] /Count {pageCount} >>";
+
+        var pdf = new StringBuilder("%PDF-1.7\n");
+        var offsets = new long[next];
+        foreach (var (id, body) in objects)
+        {
+            offsets[id] = pdf.Length;
+            pdf.Append($"{id} 0 obj\n{body}\nendobj\n");
+        }
+
+        long xref = pdf.Length;
+        pdf.Append($"xref\n0 {next}\n0000000000 65535 f \n");
+        for (int id = 1; id < next; id++) pdf.Append($"{offsets[id]:D10} 00000 n \n");
+        pdf.Append($"trailer\n<< /Size {next} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n");
+
+        File.WriteAllBytes(path, Encoding.ASCII.GetBytes(pdf.ToString()));
+    }
+}

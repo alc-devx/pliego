@@ -1,0 +1,11 @@
+bin/
+obj/
+.vs/
+*.user
+build.log
+selftest/
+publish/
+instalador/
+installer.log
+Pliego_*_estable/
+*.pdf

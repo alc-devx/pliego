@@ -1,0 +1,301 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Net;
+using System.Reflection;
+using System.Threading;
+using Microsoft.Win32;
+
+namespace Pliego.Setup;
+
+/// <summary>Lo que hace el instalador, paso a paso. La ventana solo muestra el progreso.</summary>
+internal static class Installer
+{
+    public const string AppName = "Pliego";
+    public const string UninstallerName = "Desinstalar Pliego.exe";
+    private const string UninstallKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Pliego";
+    private const string RuntimeUrl = "https://aka.ms/dotnet/10.0/windowsdesktop-runtime-win-x64.exe";
+
+    public static string Version =>
+        Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion?.Split('+')[0] ?? "0.0.0";
+
+    public static string InstallDir => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), AppName);
+
+    public static string AppExe => Path.Combine(InstallDir, "Pliego.exe");
+
+    private static string StartMenuShortcut => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms), "Pliego.lnk");
+
+    private static string DesktopShortcut => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory), "Pliego.lnk");
+
+    // ------------------------------------------------------------------ comprobaciones
+
+    public static string CheckSystem()
+    {
+        if (!Environment.Is64BitOperatingSystem) return "Pliego necesita Windows de 64 bits.";
+        if (Environment.OSVersion.Version.Major < 10) return "Pliego necesita Windows 10 o Windows 11.";
+        return null;
+    }
+
+    /// <summary>¿Está instalado el entorno de escritorio de .NET 10 (64 bits)?</summary>
+    public static bool HasDesktopRuntime()
+    {
+        string shared = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+            "dotnet", "shared", "Microsoft.WindowsDesktop.App");
+        try
+        {
+            return Directory.Exists(shared) &&
+                   Directory.GetDirectories(shared).Any(d => Path.GetFileName(d).StartsWith("10.", StringComparison.Ordinal));
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    public static bool IsPliegoRunning() => Process.GetProcessesByName("Pliego").Length > 0;
+
+    // ------------------------------------------------------------------ instalar
+
+    public static void Install(bool desktopShortcut, Action<int, string> progress, CancellationToken cancel)
+    {
+        progress(2, "Comprobando el sistema…");
+        string problem = CheckSystem();
+        if (problem != null) throw new InvalidOperationException(problem);
+
+        if (!HasDesktopRuntime())
+        {
+            InstallRuntime(progress, cancel);
+            if (!HasDesktopRuntime())
+                throw new InvalidOperationException("No se pudo instalar .NET 10 (Escritorio). Instálalo desde https://dotnet.microsoft.com y vuelve a ejecutar el instalador.");
+        }
+
+        progress(55, "Cerrando la vista previa del Explorador…");
+        StopPreviewHosts();
+
+        progress(60, "Copiando los archivos de Pliego…");
+        Directory.CreateDirectory(InstallDir);
+        using (var payload = Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip"))
+        {
+            if (payload == null) throw new InvalidOperationException("Este instalador está incompleto (no lleva los archivos de Pliego).");
+            using var zip = new ZipArchive(payload, ZipArchiveMode.Read);
+            int total = zip.Entries.Count, done = 0;
+            foreach (var entry in zip.Entries)
+            {
+                cancel.ThrowIfCancellationRequested();
+                string target = Path.GetFullPath(Path.Combine(InstallDir, entry.FullName));
+                if (!target.StartsWith(InstallDir, StringComparison.OrdinalIgnoreCase)) continue; // nada fuera de la carpeta
+                if (entry.FullName.EndsWith("/", StringComparison.Ordinal) || entry.FullName.EndsWith("\\", StringComparison.Ordinal))
+                {
+                    Directory.CreateDirectory(target);
+                    continue;
+                }
+                Directory.CreateDirectory(Path.GetDirectoryName(target));
+                CopyWithRetry(() => entry.ExtractToFile(target, true));
+                done++;
+                progress(60 + 25 * done / Math.Max(1, total), "Copiando " + entry.Name);
+            }
+        }
+
+        progress(88, "Creando el desinstalador y los accesos directos…");
+        string self = Assembly.GetExecutingAssembly().Location;
+        string uninstaller = Path.Combine(InstallDir, UninstallerName);
+        if (!string.Equals(self, uninstaller, StringComparison.OrdinalIgnoreCase))
+            CopyWithRetry(() => File.Copy(self, uninstaller, true));
+
+        CreateShortcut(StartMenuShortcut, AppExe, "Ver, editar y firmar PDF");
+        if (desktopShortcut) CreateShortcut(DesktopShortcut, AppExe, "Ver, editar y firmar PDF");
+        else if (File.Exists(DesktopShortcut)) File.Delete(DesktopShortcut);
+
+        progress(94, "Registrando Pliego en Windows…");
+        using (var key = Registry.LocalMachine.CreateSubKey(UninstallKey))
+        {
+            key.SetValue("DisplayName", "Pliego");
+            key.SetValue("DisplayVersion", Version);
+            key.SetValue("Publisher", "Pliego");
+            key.SetValue("DisplayIcon", AppExe + ",0");
+            key.SetValue("InstallLocation", InstallDir);
+            key.SetValue("UninstallString", $"\"{uninstaller}\" /uninstall");
+            key.SetValue("QuietUninstallString", $"\"{uninstaller}\" /uninstall /quiet");
+            key.SetValue("NoModify", 1, RegistryValueKind.DWord);
+            key.SetValue("NoRepair", 1, RegistryValueKind.DWord);
+            key.SetValue("EstimatedSize", (int)(DirectorySize(InstallDir) / 1024), RegistryValueKind.DWord);
+            key.SetValue("InstallDate", DateTime.Now.ToString("yyyyMMdd"));
+        }
+        progress(100, "Pliego está instalado.");
+    }
+
+    private static void InstallRuntime(Action<int, string> progress, CancellationToken cancel)
+    {
+        // Si junto al instalador está el instalador oficial de .NET (sin internet), se usa ese
+        string here = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location) ?? ".";
+        string local = Directory.GetFiles(here, "windowsdesktop-runtime-10*-win-x64.exe").FirstOrDefault();
+        string file = local;
+        if (file == null)
+        {
+            progress(5, "Descargando .NET 10 de Microsoft (unos 60 MB)…");
+            ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | (SecurityProtocolType)12288; // TLS 1.2 y 1.3
+            file = Path.Combine(Path.GetTempPath(), "windowsdesktop-runtime-10-win-x64.exe");
+            using var client = new WebClient();
+            var done = new ManualResetEventSlim();
+            Exception error = null;
+            client.DownloadProgressChanged += (_, e) =>
+                progress(5 + e.ProgressPercentage * 35 / 100, $"Descargando .NET 10 de Microsoft… {e.BytesReceived / 1048576} MB");
+            client.DownloadFileCompleted += (_, e) =>
+            {
+                error = e.Error ?? (e.Cancelled ? new OperationCanceledException() : null);
+                done.Set();
+            };
+            client.DownloadFileAsync(new Uri(RuntimeUrl), file);
+            while (!done.Wait(200))
+                if (cancel.IsCancellationRequested) client.CancelAsync();
+            if (error != null)
+                throw new InvalidOperationException("No se pudo descargar .NET 10. Comprueba la conexión a internet.\n" + error.Message);
+        }
+
+        progress(42, "Instalando .NET 10 (puede tardar un par de minutos)…");
+        using var process = Process.Start(new ProcessStartInfo(file, "/install /quiet /norestart") { UseShellExecute = false });
+        process.WaitForExit();
+        // 0 = bien, 3010 = bien pero pide reiniciar, 1638 = ya había una versión igual o mayor
+        if (process.ExitCode != 0 && process.ExitCode != 3010 && process.ExitCode != 1638)
+            throw new InvalidOperationException($"El instalador de .NET 10 terminó con el código {process.ExitCode}.");
+        if (local == null) TryDelete(file);
+        progress(52, ".NET 10 instalado.");
+    }
+
+    // ------------------------------------------------------------------ desinstalar
+
+    public static void Uninstall(Action<int, string> progress)
+    {
+        progress(10, "Cerrando la vista previa del Explorador…");
+        StopPreviewHosts();
+        progress(25, "Quitando la integración con el Explorador…");
+        RemoveUserIntegration();
+        progress(45, "Quitando los accesos directos…");
+        TryDelete(StartMenuShortcut);
+        TryDelete(DesktopShortcut);
+        progress(60, "Borrando los archivos…");
+        if (Directory.Exists(InstallDir))
+        {
+            foreach (string file in Directory.GetFiles(InstallDir, "*", SearchOption.AllDirectories))
+                if (!string.Equals(Path.GetFileName(file), UninstallerName, StringComparison.OrdinalIgnoreCase))
+                    TryDelete(file);
+        }
+        Registry.LocalMachine.DeleteSubKeyTree(UninstallKey, false);
+        progress(90, "Terminando…");
+        // El desinstalador no se puede borrar a sí mismo mientras se ejecuta: se borra la carpeta al cerrarse
+        Process.Start(new ProcessStartInfo("cmd.exe", $"/c ping -n 3 127.0.0.1 >nul & rmdir /s /q \"{InstallDir}\"")
+        {
+            CreateNoWindow = true,
+            UseShellExecute = false,
+            WorkingDirectory = Path.GetTempPath()
+        });
+        progress(100, "Pliego se ha desinstalado.");
+    }
+
+    /// <summary>Lo que Pliego registra para el usuario (vista previa, miniaturas, "Abrir con").</summary>
+    private static void RemoveUserIntegration()
+    {
+        string[] clsids = { "{ec86a08a-62ac-4cfb-9c5b-4d9568b3846c}", "{2871c3f5-4e93-4f9e-b1a7-b829dbbb1f53}" };
+        var cu = Registry.CurrentUser;
+        foreach (string clsid in clsids) cu.DeleteSubKeyTree($@"Software\Classes\CLSID\{clsid}", false);
+        foreach (string root in new[] { @"Software\Classes\.pdf", @"Software\Classes\SystemFileAssociations\.pdf" })
+            foreach (string handler in new[] { "{8895b1c6-b41f-4c1c-a562-0d564250836f}", "{e357fccd-a995-4576-b01f-234630154e96}" })
+            {
+                string path = $@"{root}\ShellEx\{handler}";
+                using (var key = cu.OpenSubKey(path))
+                    if (key?.GetValue(null) is not string value || !clsids.Contains(value, StringComparer.OrdinalIgnoreCase))
+                        continue;
+                cu.DeleteSubKeyTree(path, false);
+            }
+        using (var list = cu.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\PreviewHandlers", true))
+            list?.DeleteValue(clsids[0], false);
+        using (var open = cu.OpenSubKey(@"Software\Classes\.pdf\OpenWithProgids", true))
+            open?.DeleteValue("Pliego.PDF", false);
+        using (var registered = cu.OpenSubKey(@"Software\RegisteredApplications", true))
+            registered?.DeleteValue("Pliego", false);
+        cu.DeleteSubKeyTree(@"Software\Classes\Pliego.PDF", false);
+        cu.DeleteSubKeyTree(@"Software\Classes\Applications\Pliego.exe", false);
+        cu.DeleteSubKeyTree(@"Software\Pliego", false);
+    }
+
+    // ------------------------------------------------------------------ utilidades
+
+    /// <summary>prevhost.exe (vista previa del Explorador) puede tener abierta la DLL de Pliego.</summary>
+    private static void StopPreviewHosts()
+    {
+        foreach (var process in Process.GetProcessesByName("prevhost"))
+        {
+            try
+            {
+                process.Kill();
+                process.WaitForExit(3000);
+            }
+            catch (Exception)
+            {
+                // si no se puede, se reintenta al copiar
+            }
+        }
+    }
+
+    private static void CopyWithRetry(Action copy)
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                copy();
+                return;
+            }
+            catch (IOException) when (attempt < 5)
+            {
+                StopPreviewHosts();
+                Thread.Sleep(600);
+            }
+            catch (UnauthorizedAccessException) when (attempt < 5)
+            {
+                Thread.Sleep(600);
+            }
+        }
+    }
+
+    private static void TryDelete(string file)
+    {
+        try
+        {
+            if (File.Exists(file)) File.Delete(file);
+        }
+        catch (Exception)
+        {
+            // se borrará con la carpeta
+        }
+    }
+
+    private static long DirectorySize(string dir) =>
+        Directory.GetFiles(dir, "*", SearchOption.AllDirectories).Sum(f => new FileInfo(f).Length);
+
+    /// <summary>Acceso directo .lnk mediante WScript.Shell (viene con Windows).</summary>
+    private static void CreateShortcut(string path, string target, string description)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path));
+        var shellType = Type.GetTypeFromProgID("WScript.Shell") ?? throw new InvalidOperationException("WScript.Shell no disponible");
+        object shell = Activator.CreateInstance(shellType);
+        object link = shellType.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shell, new object[] { path });
+        var linkType = link.GetType();
+        linkType.InvokeMember("TargetPath", BindingFlags.SetProperty, null, link, new object[] { target });
+        linkType.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, link, new object[] { Path.GetDirectoryName(target) });
+        linkType.InvokeMember("Description", BindingFlags.SetProperty, null, link, new object[] { description });
+        linkType.InvokeMember("IconLocation", BindingFlags.SetProperty, null, link, new object[] { target + ",0" });
+        linkType.InvokeMember("Save", BindingFlags.InvokeMethod, null, link, null);
+    }
+
+    /// <summary>Abre Pliego como el usuario normal (no como administrador), a través del Explorador.</summary>
+    public static void LaunchAsUser()
+    {
+        Process.Start(new ProcessStartInfo("explorer.exe", $"\"{AppExe}\"") { UseShellExecute = false });
+    }
+}

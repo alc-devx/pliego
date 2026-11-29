@@ -1,0 +1,100 @@
+using System.Windows;
+using Pliego.Pdf;
+
+namespace Pliego;
+
+/// <summary>Opciones del menú Archivo: integración con Windows, atajos, acerca de; y botones de la cinta.</summary>
+public partial class MainWindow
+{
+    private void InitShellIntegration()
+    {
+        ShellIntegration.EnsureRegistered();
+        MenuPreview.IsEnabled = ShellIntegration.PreviewAvailable;
+        MenuPreview.IsChecked = ShellIntegration.IsPreviewRegistered();
+    }
+
+    private void ExplorerPreview_Click(object sender, RoutedEventArgs e)
+    {
+        bool enable = MenuPreview.IsChecked;
+        try
+        {
+            ShellIntegration.SetPreviewEnabled(enable);
+            MenuPreview.IsChecked = ShellIntegration.IsPreviewRegistered();
+            MessageBox.Show(this, enable
+                    ? "Listo. En el Explorador de archivos, activa el panel de vista previa (pestaña Vista → Panel de vista previa, o Alt+P) " +
+                      "y selecciona un PDF. Las miniaturas aparecen en las vistas de iconos medianos o grandes.\n\n" +
+                      "Si el Explorador estaba abierto, ciérralo y ábrelo de nuevo."
+                    : "Vista previa desactivada. El Explorador volverá a usar lo que tuviera antes (por ejemplo, Edge o Acrobat).",
+                "Vista previa en el Explorador", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+        catch (Exception ex)
+        {
+            MenuPreview.IsChecked = ShellIntegration.IsPreviewRegistered();
+            ShowError("No se pudo cambiar la vista previa del Explorador.", ex);
+        }
+    }
+
+    private void DefaultApp_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            ShellIntegration.RegisterOpenWith();
+            MessageBox.Show(this,
+                "Se abrirá la configuración de Windows. Busca «.pdf» (o Pliego en la lista de aplicaciones) y elige Pliego.\n\n" +
+                "Windows no permite que un programa se ponga solo como predeterminado: lo tienes que confirmar tú.",
+                "Abrir los PDF con Pliego", MessageBoxButton.OK, MessageBoxImage.Information);
+            ShellIntegration.OpenDefaultAppsSettings();
+        }
+        catch (Exception ex)
+        {
+            ShowError("No se pudo abrir la configuración.", ex);
+        }
+    }
+
+    private void Shortcuts_Click(object sender, RoutedEventArgs e)
+    {
+        MessageBox.Show(this,
+            "Archivo\n" +
+            "  Ctrl+O  Abrir      Ctrl+S  Guardar      Ctrl+Mayús+S  Guardar como\n" +
+            "  Ctrl+P  Imprimir   Ctrl+W  Cerrar\n\n" +
+            "Edición\n" +
+            "  Ctrl+Z / Ctrl+Y  Deshacer / Rehacer\n" +
+            "  Doble clic en un texto  Editarlo\n" +
+            "  Ctrl+A  Seleccionar todo en la página     Ctrl+clic  Añadir a la selección\n" +
+            "  Ctrl+C  Copiar     Ctrl+V  Pegar imagen     Ctrl+D  Duplicar imagen\n" +
+            "  Supr  Borrar lo seleccionado     Flechas  Mover (Mayús: más)\n" +
+            "  + / −  Agrandar o reducir lo seleccionado\n" +
+            "  Esc  Cancelar\n\n" +
+            "Ver\n" +
+            "  Ctrl++ / Ctrl+-  Zoom     Ctrl+0  Ajustar al ancho     Ctrl+1  Tamaño real\n" +
+            "  Ctrl+rueda  Zoom     Ctrl+F  Buscar     F3  Siguiente resultado",
+            "Atajos de teclado", MessageBoxButton.OK, MessageBoxImage.None);
+    }
+
+    private void About_Click(object sender, RoutedEventArgs e)
+    {
+        string version = typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "";
+        MessageBox.Show(this,
+            $"Pliego {version}\n\nVer, editar, organizar y firmar documentos PDF.\n\n" +
+            "Usa PDFium (el motor PDF de Chrome, licencia BSD/Apache) y la criptografía de .NET (MIT).",
+            "Acerca de Pliego", MessageBoxButton.OK, MessageBoxImage.Information);
+    }
+
+    private void PasteImage_Click(object sender, RoutedEventArgs e)
+    {
+        if (_doc is null || _pages.Count == 0) return;
+        if (!Clipboard.ContainsImage())
+        {
+            SetStatus("No hay ninguna imagen copiada. Copia una (por ejemplo, una captura con Win+Mayús+S) y vuelve a intentarlo.");
+            return;
+        }
+        PasteImage(_pages[_currentPage], 0.5, 0.4);
+    }
+
+    private void SelectAll_Click(object sender, RoutedEventArgs e)
+    {
+        var element = _selection?.Element ?? _lastPageElement;
+        if (element is { DataContext: PageItem page }) SelectAllOnPage(page, element);
+        else SetStatus("Haz clic primero en la página donde quieras seleccionar.");
+    }
+}
