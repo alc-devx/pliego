@@ -151,6 +151,7 @@ internal static class SelfTest
             RunCertificateTests((n, ok, d) => Check(n, ok, d), text => report.AppendLine("INFO  " + text));
             RunPreviewTests(outputFolder, (n, ok, d) => Check(n, ok, d));
             RunFormTests(outputFolder, (n, ok, d) => Check(n, ok, d));
+            RunCommentAndTableTests(outputFolder, (n, ok, d) => Check(n, ok, d));
         }
         catch (Exception ex)
         {
@@ -318,6 +319,106 @@ internal static class SelfTest
     }
 
     // ------------------------------------------------------------------ firma
+
+    /// <summary>Tablas, comentarios (resaltar, nota, formas, dibujo), números de página y marca de agua.</summary>
+    private static void RunCommentAndTableTests(string folder, Action<string, bool, string> check)
+    {
+        // Tabla en una página en blanco de un documento de prueba
+        string tablePath = Path.Combine(folder, "tabla.pdf");
+        File.Copy(Path.Combine(folder, "muestra.pdf"), tablePath, true);
+        using (var doc = PdfDocument.Open(tablePath))
+        {
+            var cells = new string[,] { { "Producto", "Cantidad", "Precio" }, { "Café molido", "2", "7,50 €" }, { "Té verde con una descripción larga que ocupa varias líneas", "1", "3,20 €" } };
+            var area = new Rect(0.1, 0.5, 0.8, 0);
+            var before = doc.RenderPage(1, 595, 842)!;
+            double height = doc.AddTable(1, area, new TableSpec(cells));
+            var after = doc.RenderPage(1, 595, 842)!;
+            var texts = doc.GetTextBlocks(1).Select(b => b.Text).ToList();
+            int inkBefore = InkIn(before, 0.1, 0.5, 0.9, 0.5 + height);
+            int inkAfter = InkIn(after, 0.1, 0.5, 0.9, 0.5 + height);
+            bool hasAll = new[] { "Producto", "Café molido", "7,50 €", "Té verde" }.All(t => texts.Any(x => x.Contains(t)));
+            check("insertar tabla", height > 0.05 && height < 0.4 && hasAll && inkAfter > inkBefore + 2000,
+                $"alto={height:0.000} tinta {inkBefore}→{inkAfter} textos: {string.Join(" | ", texts.Take(8))}");
+            doc.Save(tablePath);
+        }
+
+        // Comentarios sobre el PDF de párrafos
+        string commentPath = Path.Combine(folder, "comentarios.pdf");
+        File.Copy(Path.Combine(folder, "parrafos.pdf"), commentPath, true);
+        using (var doc = PdfDocument.Open(commentPath))
+        {
+            var block = doc.GetTextBlocks(0).OrderByDescending(b => b.LineCount).First();
+            var b = block.Bounds;
+            int lines = doc.AddTextMarkup(0, new Rect(b.X - 0.01, b.Y - 0.005, b.Width * 0.6, b.Height * 0.5), MarkupKind.Highlight, Color.FromRgb(255, 224, 61));
+            int none = doc.AddTextMarkup(0, new Rect(0.01, 0.95, 0.05, 0.03), MarkupKind.Underline, Colors.Blue);
+            doc.AddNote(0, 0.85, 0.1, "Revisar esta cifra", Color.FromRgb(255, 210, 63));
+            doc.AddShape(0, new Rect(0.6, 0.7, 0.2, 0.1), ShapeKind.Rectangle, Colors.Red);
+            doc.AddShape(0, new Rect(0.3, 0.7, 0.2, 0.1), ShapeKind.Ellipse, Colors.Red);
+            doc.AddInk(0, new[] { new Point(0.1, 0.85), new Point(0.15, 0.88), new Point(0.2, 0.84), new Point(0.25, 0.89) }, Colors.Red);
+            var annots = doc.GetAnnotations(0);
+            var page = doc.RenderPage(0, 595, 842)!;
+            int yellow = 0;
+            {
+                var converted = new FormatConvertedBitmap(page, PixelFormats.Bgr32, null, 0);
+                int w = converted.PixelWidth, h = converted.PixelHeight, stride = w * 4;
+                var data = new byte[stride * h];
+                converted.CopyPixels(data, stride, 0);
+                for (int y = (int)(b.Top * h); y < (int)((b.Top + b.Height * 0.5) * h); y++)
+                    for (int x = (int)(b.Left * w); x < (int)((b.Left + b.Width * 0.6) * w); x++)
+                    {
+                        int i = y * stride + x * 4;
+                        if (data[i + 2] > 200 && data[i + 1] > 180 && data[i] < 150) yellow++;
+                    }
+            }
+            check("resaltar texto", lines >= 1 && none == 0 && annots.Any(a => a.Subtype == 9) && yellow > 300,
+                $"líneas={lines} sin texto={none} amarillo={yellow}");
+            check("nota, formas y dibujo", annots.Any(a => a.Subtype == 1 && a.Contents == "Revisar esta cifra") &&
+                                           annots.Any(a => a.Subtype == 5) && annots.Any(a => a.Subtype == 6) && annots.Any(a => a.Subtype == 15),
+                string.Join(", ", annots.Select(a => $"{a.KindLabel}'{a.Contents}'")));
+            doc.Save(commentPath);
+        }
+        using (var doc = PdfDocument.Open(commentPath))
+        {
+            var annots = doc.GetAnnotations(0);
+            var note = annots.FirstOrDefault(a => a.Subtype == 1);
+            bool kept = annots.Count == 5 && note is not null;
+            if (note is not null) doc.DeleteAnnotation(0, note.Index);
+            check("comentarios tras guardar y borrar uno", kept && doc.GetAnnotations(0).Count == 4,
+                $"antes={annots.Count} después={doc.GetAnnotations(0).Count}");
+        }
+
+        // Números de página y marca de agua en el documento de 5 páginas
+        string numbersPath = Path.Combine(folder, "numerado.pdf");
+        File.Copy(Path.Combine(folder, "muestra.pdf"), numbersPath, true);
+        using (var doc = PdfDocument.Open(numbersPath))
+        {
+            int total = doc.PageCount;
+            doc.AddPageNumbers("Página {n} de {total}", PageNumberPosition.BottomCenter, 10, 1);
+            var hits = doc.Search($"Página 3 de {total}", false, CancellationToken.None);
+            var bottom = doc.GetTextBlocks(2).FirstOrDefault(t => t.Text.Contains($"Página 3 de {total}"));
+            check("números de página", hits.Count == 1 && hits[0].PageIndex == 2 && bottom is not null && bottom.Bounds.Y > 0.9 &&
+                                       Math.Abs(bottom.Bounds.X + bottom.Bounds.Width / 2 - 0.5) < 0.05,
+                $"resultados={hits.Count} {bottom?.Bounds}");
+            var before = doc.RenderPage(0, 595, 842)!;
+            doc.AddWatermark("BORRADOR", Colors.Gray, 0.2);
+            var after = doc.RenderPage(0, 595, 842)!;
+            var marks = doc.Search("BORRADOR", false, CancellationToken.None);
+            int changed = 0;
+            {
+                var b1 = new FormatConvertedBitmap(before, PixelFormats.Bgr32, null, 0);
+                var b2 = new FormatConvertedBitmap(after, PixelFormats.Bgr32, null, 0);
+                int stride = b1.PixelWidth * 4;
+                var d1 = new byte[stride * b1.PixelHeight];
+                var d2 = new byte[stride * b2.PixelHeight];
+                b1.CopyPixels(d1, stride, 0);
+                b2.CopyPixels(d2, stride, 0);
+                for (int i = 0; i < d1.Length; i += 4)
+                    if (Math.Abs(d1[i] - d2[i]) > 8) changed++;
+            }
+            check("marca de agua", marks.Count == total && changed > 500, $"páginas con marca={marks.Count} tinta+={changed}");
+            doc.Save(numbersPath);
+        }
+    }
 
     /// <summary>Rellenar un formulario: texto con tildes, casilla y lista; el valor sobrevive a guardar y reabrir.</summary>
     private static void RunFormTests(string folder, Action<string, bool, string> check)

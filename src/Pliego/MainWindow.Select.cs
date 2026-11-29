@@ -771,6 +771,7 @@ public partial class MainWindow
         }
 
         double cx = fx, cy = fy;
+        AddAnnotationMenuItems(menu, page, cx, cy);
         if (_selection is { } selection)
         {
             var b = selection.Bounds;

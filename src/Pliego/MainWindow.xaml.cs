@@ -1209,6 +1209,7 @@ public partial class MainWindow : Window
         MenuSaveAs.IsEnabled = hasDoc;
         MenuClose.IsEnabled = hasDoc;
         EditTab.IsEnabled = hasDoc;
+        CommentTab.IsEnabled = hasDoc;
         ViewTab.IsEnabled = hasDoc;
         SignToolBar.IsEnabled = hasDoc;
         SignTabDoc.IsEnabled = hasDoc;

@@ -35,6 +35,13 @@ public partial class MainWindow
         UpdateUndoButtons();
     }
 
+    /// <summary>Quita la última instantánea cuando al final no se cambió nada.</summary>
+    private void DropLastUndo()
+    {
+        if (_undo.Count > 0) _undo.RemoveLast();
+        UpdateUndoButtons();
+    }
+
     private void ClearUndo()
     {
         _undo.Clear();

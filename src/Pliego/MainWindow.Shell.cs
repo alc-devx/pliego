@@ -8,6 +8,7 @@ public partial class MainWindow
 {
     private void InitShellIntegration()
     {
+        ApplyUiScale(Settings.GetDouble("escala", 1));
         ShellIntegration.EnsureRegistered();
         MenuPreview.IsEnabled = ShellIntegration.PreviewAvailable;
         MenuPreview.IsChecked = ShellIntegration.IsPreviewRegistered();

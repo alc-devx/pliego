@@ -17,7 +17,7 @@
     <AssemblyName>Pliego</AssemblyName>
     <RootNamespace>Pliego</RootNamespace>
     <Product>Pliego</Product>
-    <Version>0.7.0</Version>
+    <Version>0.8.0</Version>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>pliego.ico</ApplicationIcon>
   </PropertyGroup>
@@ -25,8 +25,7 @@
   <ItemGroup>
     <!-- PDFium (motor PDF de Chrome), binarios precompilados. Licencia BSD/Apache. -->
     <PackageReference Include="bblanchon.PDFium.Win32" Version="130.0.6721" />
-    <!-- Criptografía oficial de Microsoft para firmas CMS/PAdES (licencia MIT) -->
-    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.0" />
+    <!-- La criptografía para las firmas (System.Security.Cryptography.Pkcs) viene incluida en .NET 10 -->
   </ItemGroup>
 
 </Project>

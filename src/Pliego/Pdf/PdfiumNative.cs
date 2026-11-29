@@ -232,6 +232,41 @@ internal static class PdfiumNative
     [DllImport(Dll)] [return: MarshalAs(UnmanagedType.Bool)] public static extern bool FORM_OnLButtonDown(IntPtr form, IntPtr page, int modifier, double x, double y);
     [DllImport(Dll)] [return: MarshalAs(UnmanagedType.Bool)] public static extern bool FORM_OnLButtonUp(IntPtr form, IntPtr page, int modifier, double x, double y);
 
+    // ---- Comentarios (anotaciones) y dibujo ----
+    [StructLayout(LayoutKind.Sequential)]
+    public struct FS_QUADPOINTSF
+    {
+        public float X1, Y1, X2, Y2, X3, Y3, X4, Y4;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct FS_POINTF
+    {
+        public float X, Y;
+    }
+
+    [DllImport(Dll)] public static extern IntPtr FPDFPage_CreateAnnot(IntPtr page, int subtype);
+    [DllImport(Dll)] [return: MarshalAs(UnmanagedType.Bool)] public static extern bool FPDFPage_RemoveAnnot(IntPtr page, int index);
+    [DllImport(Dll)] [return: MarshalAs(UnmanagedType.Bool)] public static extern bool FPDFAnnot_SetRect(IntPtr annot, ref FS_RECTF rect);
+    [DllImport(Dll)] [return: MarshalAs(UnmanagedType.Bool)] public static extern bool FPDFAnnot_SetColor(IntPtr annot, int type, uint r, uint g, uint b, uint a);
+    [DllImport(Dll)] [return: MarshalAs(UnmanagedType.Bool)] public static extern bool FPDFAnnot_AppendAttachmentPoints(IntPtr annot, ref FS_QUADPOINTSF quad);
+    [DllImport(Dll)] [return: MarshalAs(UnmanagedType.Bool)] public static extern bool FPDFAnnot_SetStringValue(IntPtr annot, [MarshalAs(UnmanagedType.LPStr)] string key, [MarshalAs(UnmanagedType.LPWStr)] string value);
+    [DllImport(Dll)] public static extern uint FPDFAnnot_GetStringValue(IntPtr annot, [MarshalAs(UnmanagedType.LPStr)] string key, byte[]? buffer, uint length);
+    [DllImport(Dll)] public static extern int FPDFAnnot_AddInkStroke(IntPtr annot, FS_POINTF[] points, nuint count);
+    [DllImport(Dll)] [return: MarshalAs(UnmanagedType.Bool)] public static extern bool FPDFAnnot_SetBorder(IntPtr annot, float horizontalRadius, float verticalRadius, float borderWidth);
+    [DllImport(Dll)] [return: MarshalAs(UnmanagedType.Bool)] public static extern bool FPDFAnnot_SetFlags(IntPtr annot, int flags);
+    [DllImport(Dll)] public static extern int FPDFText_CountChars(IntPtr textPage);
+    [DllImport(Dll)] [return: MarshalAs(UnmanagedType.Bool)] public static extern bool FPDFText_GetCharBox(IntPtr textPage, int index, out double left, out double right, out double bottom, out double top);
+    [DllImport(Dll)] public static extern uint FPDFText_GetUnicode(IntPtr textPage, int index);
+
+    [DllImport(Dll)] public static extern IntPtr FPDFPageObj_CreateNewPath(float x, float y);
+    [DllImport(Dll)] [return: MarshalAs(UnmanagedType.Bool)] public static extern bool FPDFPath_MoveTo(IntPtr path, float x, float y);
+    [DllImport(Dll)] [return: MarshalAs(UnmanagedType.Bool)] public static extern bool FPDFPath_LineTo(IntPtr path, float x, float y);
+    [DllImport(Dll)] [return: MarshalAs(UnmanagedType.Bool)] public static extern bool FPDFPath_Close(IntPtr path);
+    [DllImport(Dll)] [return: MarshalAs(UnmanagedType.Bool)] public static extern bool FPDFPath_SetDrawMode(IntPtr path, int fillMode, [MarshalAs(UnmanagedType.Bool)] bool stroke);
+    [DllImport(Dll)] [return: MarshalAs(UnmanagedType.Bool)] public static extern bool FPDFPageObj_SetStrokeColor(IntPtr pageObject, uint r, uint g, uint b, uint a);
+    [DllImport(Dll)] [return: MarshalAs(UnmanagedType.Bool)] public static extern bool FPDFPageObj_SetStrokeWidth(IntPtr pageObject, float width);
+
     [DllImport(Dll)]
     public static extern void FPDF_FFLDraw(IntPtr formHandle, IntPtr bitmap, IntPtr page, int startX, int startY,
         int sizeX, int sizeY, int rotate, int flags);

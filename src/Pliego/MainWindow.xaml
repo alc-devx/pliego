@@ -16,6 +16,33 @@
         <SolidColorBrush x:Key="PageColor" Color="#1E8A5A" />
         <SolidColorBrush x:Key="SignColor" Color="#C2392B" />
         <SolidColorBrush x:Key="ViewColor" Color="#D9822B" />
+        <SolidColorBrush x:Key="CommentColor" Color="#B7791F" />
+
+        <!-- Tarjetas de la pantalla de inicio -->
+        <Style x:Key="Card" TargetType="Button">
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Width" Value="190" />
+            <Setter Property="Margin" Value="6" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="White" CornerRadius="8" BorderBrush="#D5DCE5" BorderThickness="1" Padding="2">
+                            <ContentPresenter />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="#1F6FC5" />
+                                <Setter TargetName="Bd" Property="Background" Value="#F4F8FD" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="#1F6FC5" />
+                                <Setter TargetName="Bd" Property="BorderThickness" Value="2" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
 
         <Style x:Key="Glyph" TargetType="TextBlock">
             <Setter Property="FontFamily" Value="Segoe MDL2 Assets" />
@@ -172,7 +199,7 @@
         </Style>
     </Window.Resources>
 
-    <DockPanel>
+    <DockPanel x:Name="RootPanel">
         <!-- ===== Cinta: barra azul con Archivo, accesos rápidos, pestañas y búsqueda ===== -->
         <Grid DockPanel.Dock="Top">
             <TabControl x:Name="Ribbon" BorderThickness="0" Padding="0" Background="{StaticResource RibbonBack}">
@@ -254,6 +281,11 @@
                                 <Button Style="{StaticResource Big}" Foreground="{StaticResource EditColor}" Tag="&#xE77F;" Content="Pegar imagen" Click="PasteImage_Click" ToolTip="Pegar la imagen copiada (Ctrl+V)" />
                             </StackPanel>
                         </HeaderedContentControl>
+                        <HeaderedContentControl Style="{StaticResource Group}" Header="Tablas">
+                            <StackPanel Orientation="Horizontal">
+                                <Button Style="{StaticResource Big}" Foreground="{StaticResource EditColor}" Tag="&#xE80A;" Content="Insertar tabla" Click="Table_Click" ToolTip="Crear una tabla con sus celdas y colocarla en la página" />
+                            </StackPanel>
+                        </HeaderedContentControl>
                         <HeaderedContentControl Style="{StaticResource Group}" Header="Selección">
                             <StackPanel>
                                 <Button Style="{StaticResource Small}" Foreground="{StaticResource EditColor}" Tag="&#xE8B3;" Content="Seleccionar todo (Ctrl+A)" Click="SelectAll_Click" />
@@ -285,6 +317,47 @@
                             <StackPanel Orientation="Horizontal">
                                 <Button Style="{StaticResource Big}" Foreground="{StaticResource PageColor}" Tag="&#xE8C8;" Content="Extraer" Click="Extract_Click" ToolTip="Guardar las páginas seleccionadas en un PDF nuevo" />
                                 <Button Style="{StaticResource Big}" Foreground="{StaticResource PageColor}" Tag="&#xE8C6;" Content="Dividir" Click="Split_Click" ToolTip="Dividir el documento en varios archivos" />
+                            </StackPanel>
+                        </HeaderedContentControl>
+                        <HeaderedContentControl Style="{StaticResource Group}" Header="Añadir a todas">
+                            <StackPanel Orientation="Horizontal">
+                                <Button Style="{StaticResource Big}" Foreground="{StaticResource PageColor}" Tag="&#xE8FD;" Content="Números de página" Click="PageNumbers_Click" ToolTip="Numerar las páginas (1, Página 1 de 10…)" />
+                                <Button Style="{StaticResource Big}" Foreground="{StaticResource PageColor}" Tag="&#xE790;" Content="Marca de agua" Click="Watermark_Click" ToolTip="Poner BORRADOR, COPIA, CONFIDENCIAL… en diagonal" />
+                            </StackPanel>
+                        </HeaderedContentControl>
+                    </StackPanel>
+                </TabItem>
+
+                <!-- Comentar -->
+                <TabItem Header="Comentar">
+                    <StackPanel x:Name="CommentTab" Orientation="Horizontal">
+                        <HeaderedContentControl Style="{StaticResource Group}" Header="Marcar texto">
+                            <StackPanel Orientation="Horizontal">
+                                <Button Style="{StaticResource Big}" Foreground="{StaticResource CommentColor}" Tag="&#xE7E6;" Content="Resaltar" Click="Highlight_Click" ToolTip="Arrastra sobre el texto para resaltarlo (como un rotulador)" />
+                                <Button Style="{StaticResource Big}" Foreground="{StaticResource CommentColor}" Tag="&#xE19A;" Content="Subrayar" Click="Underline_Click" />
+                                <Button Style="{StaticResource Big}" Foreground="{StaticResource CommentColor}" Tag="&#xEDE0;" Content="Tachar" Click="StrikeOut_Click" />
+                            </StackPanel>
+                        </HeaderedContentControl>
+                        <HeaderedContentControl Style="{StaticResource Group}" Header="Anotar">
+                            <StackPanel Orientation="Horizontal">
+                                <Button Style="{StaticResource Big}" Foreground="{StaticResource CommentColor}" Tag="&#xE70B;" Content="Nota" Click="Note_Click" ToolTip="Dejar una nota adhesiva con un comentario" />
+                                <Button Style="{StaticResource Big}" Foreground="{StaticResource CommentColor}" Tag="&#xE739;" Content="Rectángulo" Click="Rectangle_Click" />
+                                <Button Style="{StaticResource Big}" Foreground="{StaticResource CommentColor}" Tag="&#xEA3A;" Content="Círculo" Click="Ellipse_Click" />
+                                <Button Style="{StaticResource Big}" Foreground="{StaticResource CommentColor}" Tag="&#xEDFB;" Content="Dibujar" Click="Ink_Click" ToolTip="Dibujar a mano alzada con el ratón o el lápiz" />
+                            </StackPanel>
+                        </HeaderedContentControl>
+                        <HeaderedContentControl Style="{StaticResource Group}" Header="Color">
+                            <StackPanel VerticalAlignment="Center">
+                                <ComboBox x:Name="MarkupColorBox" Width="120" SelectedIndex="0" ToolTip="Color de los comentarios">
+                                    <ComboBoxItem Tag="" Content="Automático" />
+                                    <ComboBoxItem Tag="#FFE03D" Content="Amarillo" />
+                                    <ComboBoxItem Tag="#7ED957" Content="Verde" />
+                                    <ComboBoxItem Tag="#5AB4F0" Content="Azul" />
+                                    <ComboBoxItem Tag="#F49AC1" Content="Rosa" />
+                                    <ComboBoxItem Tag="#D32F2F" Content="Rojo" />
+                                    <ComboBoxItem Tag="#222222" Content="Negro" />
+                                </ComboBox>
+                                <TextBlock Text="Clic derecho sobre un&#x0a;comentario para borrarlo" FontSize="10.5" Foreground="#6B7785" Margin="0,4,0,0" />
                             </StackPanel>
                         </HeaderedContentControl>
                     </StackPanel>
@@ -322,6 +395,12 @@
                                 <Button Style="{StaticResource Big}" Foreground="{StaticResource ViewColor}" Tag="&#xE740;" Content="Al ancho" Click="FitWidth_Click" />
                                 <Button Style="{StaticResource Big}" Foreground="{StaticResource ViewColor}" Tag="&#xE9A6;" Content="Página entera" Click="FitPage_Click" />
                                 <Button Style="{StaticResource Big}" Foreground="{StaticResource ViewColor}" Tag="&#xE71E;" Content="Tamaño real" Click="ActualSize_Click" />
+                            </StackPanel>
+                        </HeaderedContentControl>
+                        <HeaderedContentControl Style="{StaticResource Group}" Header="Interfaz">
+                            <StackPanel Orientation="Horizontal">
+                                <Button Style="{StaticResource Big}" Foreground="{StaticResource ViewColor}" Tag="&#xE8E8;" Content="Letra más grande" Click="LargerUi_Click" ToolTip="Agrandar botones y menús (para ver mejor)" />
+                                <Button Style="{StaticResource Big}" Foreground="{StaticResource ViewColor}" Tag="&#xE8E7;" Content="Letra más pequeña" Click="SmallerUi_Click" />
                             </StackPanel>
                         </HeaderedContentControl>
                     </StackPanel>
@@ -387,9 +466,9 @@
                         </MenuItem>
                     </MenuItem>
                 </Menu>
-                <Button Style="{StaticResource Quick}" Tag="&#xE74E;" Click="Save_Click" ToolTip="Guardar (Ctrl+S)" Margin="8,0,0,0" VerticalAlignment="Center" x:Name="QuickSave" />
-                <Button x:Name="BtnUndo" Style="{StaticResource Quick}" Tag="&#xE7A7;" Click="Undo_Click" ToolTip="Deshacer (Ctrl+Z)" VerticalAlignment="Center" />
-                <Button x:Name="BtnRedo" Style="{StaticResource Quick}" Tag="&#xE7A6;" Click="Redo_Click" ToolTip="Rehacer (Ctrl+Y)" VerticalAlignment="Center" />
+                <Button Style="{StaticResource Quick}" Tag="&#xE74E;" Click="Save_Click" ToolTip="Guardar (Ctrl+S)" AutomationProperties.Name="Guardar" Margin="8,0,0,0" VerticalAlignment="Center" x:Name="QuickSave" />
+                <Button x:Name="BtnUndo" Style="{StaticResource Quick}" Tag="&#xE7A7;" Click="Undo_Click" ToolTip="Deshacer (Ctrl+Z)" AutomationProperties.Name="Deshacer" VerticalAlignment="Center" />
+                <Button x:Name="BtnRedo" Style="{StaticResource Quick}" Tag="&#xE7A6;" Click="Redo_Click" ToolTip="Rehacer (Ctrl+Y)" AutomationProperties.Name="Rehacer" VerticalAlignment="Center" />
             </StackPanel>
 
             <!-- Búsqueda (derecha de la barra azul) -->
@@ -399,11 +478,11 @@
                         <StackPanel Orientation="Horizontal">
                             <TextBlock Style="{StaticResource Glyph}" Text="&#xE721;" Foreground="#6B7785" />
                             <TextBox x:Name="SearchBox" Width="190" BorderThickness="0" VerticalContentAlignment="Center" Margin="4,0,0,0"
-                                     KeyDown="SearchBox_KeyDown" ToolTip="Buscar texto (Ctrl+F, Intro / F3 para el siguiente)" />
+                                     KeyDown="SearchBox_KeyDown" AutomationProperties.Name="Buscar en el documento" ToolTip="Buscar texto (Ctrl+F, Intro / F3 para el siguiente)" />
                         </StackPanel>
                     </Border>
-                    <Button Style="{StaticResource Quick}" Tag="&#xE76B;" Click="SearchPrev_Click" ToolTip="Resultado anterior (Mayús+F3)" />
-                    <Button Style="{StaticResource Quick}" Tag="&#xE76C;" Click="SearchNext_Click" ToolTip="Resultado siguiente (F3)" />
+                    <Button Style="{StaticResource Quick}" Tag="&#xE76B;" AutomationProperties.Name="Resultado anterior" Click="SearchPrev_Click" ToolTip="Resultado anterior (Mayús+F3)" />
+                    <Button Style="{StaticResource Quick}" Tag="&#xE76C;" AutomationProperties.Name="Resultado siguiente" Click="SearchNext_Click" ToolTip="Resultado siguiente (F3)" />
                     <CheckBox x:Name="MatchCaseBox" Content="Aa" Foreground="White" VerticalAlignment="Center" Margin="4,0"
                               ToolTip="Distinguir mayúsculas y minúsculas" />
                     <TextBlock x:Name="SearchInfo" VerticalAlignment="Center" Margin="6,0" MinWidth="60" Foreground="#DCE6F2" />
@@ -536,28 +615,28 @@
                         <TextBlock Text="Ver, editar, organizar y firmar PDF. Arrastra aquí un PDF o imágenes, o elige una opción."
                                    Foreground="#55606E" Margin="0,10,0,22" HorizontalAlignment="Center" />
                         <WrapPanel HorizontalAlignment="Center">
-                            <Button Click="Open_Click" Margin="6" Cursor="Hand" Width="190">
+                            <Button Click="Open_Click" Style="{StaticResource Card}">
                                 <StackPanel Margin="10,12">
                                     <TextBlock Style="{StaticResource Glyph}" Text="&#xE8E5;" FontSize="26" Foreground="{StaticResource FileColor}" HorizontalAlignment="Left" />
                                     <TextBlock Text="Abrir PDF" FontWeight="SemiBold" FontSize="14" Margin="0,8,0,2" />
                                     <TextBlock Text="Ver, editar texto e imágenes, firmar" Foreground="#6B7785" TextWrapping="Wrap" />
                                 </StackPanel>
                             </Button>
-                            <Button Click="Merge_Click" Margin="6" Cursor="Hand" Width="190">
+                            <Button Click="Merge_Click" Style="{StaticResource Card}">
                                 <StackPanel Margin="10,12">
                                     <TextBlock Style="{StaticResource Glyph}" Text="&#xE8A5;" FontSize="26" Foreground="{StaticResource PageColor}" HorizontalAlignment="Left" />
                                     <TextBlock Text="Combinar PDFs" FontWeight="SemiBold" FontSize="14" Margin="0,8,0,2" />
                                     <TextBlock Text="Unir varios archivos en uno" Foreground="#6B7785" TextWrapping="Wrap" />
                                 </StackPanel>
                             </Button>
-                            <Button Click="NewFromImages_Click" Margin="6" Cursor="Hand" Width="190">
+                            <Button Click="NewFromImages_Click" Style="{StaticResource Card}">
                                 <StackPanel Margin="10,12">
                                     <TextBlock Style="{StaticResource Glyph}" Text="&#xEB9F;" FontSize="26" Foreground="{StaticResource EditColor}" HorizontalAlignment="Left" />
                                     <TextBlock Text="Imágenes a PDF" FontWeight="SemiBold" FontSize="14" Margin="0,8,0,2" />
                                     <TextBlock Text="Fotos o escaneos convertidos en PDF" Foreground="#6B7785" TextWrapping="Wrap" />
                                 </StackPanel>
                             </Button>
-                            <Button Click="Certificates_Click" Margin="6" Cursor="Hand" Width="190">
+                            <Button Click="Certificates_Click" Style="{StaticResource Card}">
                                 <StackPanel Margin="10,12">
                                     <TextBlock Style="{StaticResource Glyph}" Text="&#xE8D7;" FontSize="26" Foreground="{StaticResource SignColor}" HorizontalAlignment="Left" />
                                     <TextBlock Text="Mis certificados" FontWeight="SemiBold" FontSize="14" Margin="0,8,0,2" />

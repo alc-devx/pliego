@@ -11,7 +11,11 @@ namespace Pliego;
 /// <summary>Edición de contenido y firmas: todo lo que necesita un clic sobre la página.</summary>
 public partial class MainWindow
 {
-    private enum ClickMode { None, Select, EditText, AddText, PlaceImage, PlaceHandwriting, PlaceDigitalSignature }
+    private enum ClickMode
+    {
+        None, Select, EditText, AddText, PlaceImage, PlaceHandwriting, PlaceDigitalSignature,
+        PlaceTable, Highlight, Underline, StrikeOut, Note, Rectangle, Ellipse, Ink
+    }
 
     private ClickMode _clickMode = ClickMode.None;
     private PreparedImage? _pendingImage;
@@ -25,7 +29,7 @@ public partial class MainWindow
         if (mode != ClickMode.EditText) ShowHover(null, null);
         _clickMode = mode;
         bool special = mode is not (ClickMode.None or ClickMode.Select);
-        Viewer.Cursor = special ? (mode == ClickMode.EditText ? Cursors.IBeam : Cursors.Cross) : null;
+        Viewer.Cursor = special ? (mode is ClickMode.EditText or ClickMode.Highlight or ClickMode.Underline or ClickMode.StrikeOut ? Cursors.IBeam : Cursors.Cross) : null;
         ModeText.Text = message;
         ModeBanner.Visibility = special ? Visibility.Visible : Visibility.Collapsed;
         if (special) SetStatus(message);
@@ -40,6 +44,8 @@ public partial class MainWindow
         if (_clickMode == DefaultMode) return;
         _pendingImage = null;
         _pendingSignature = null;
+        _pendingTable = null;
+        if (_ink is not null) FinishInk();
         SetClickMode(DefaultMode, string.Empty);
         SetStatus("Listo");
     }
@@ -87,7 +93,8 @@ public partial class MainWindow
         switch (_clickMode)
         {
             case ClickMode.Select:
-                if (e.ClickCount == 1 && (Keyboard.Modifiers & ModifierKeys.Control) == 0 && TryFormClick(page, element, fx, fy)) break;
+                if (e.ClickCount == 1 && (Keyboard.Modifiers & ModifierKeys.Control) == 0 &&
+                    (TryFormClick(page, element, fx, fy) || TryNoteClick(page, fx, fy))) break;
                 SelectMouseDown(page, element, fx, fy, e);
                 break;
 
@@ -106,9 +113,15 @@ public partial class MainWindow
                 OpenEditorForNewText(page, element, fx, fy);
                 break;
 
-            case ClickMode.PlaceImage:
-            case ClickMode.PlaceHandwriting:
-            case ClickMode.PlaceDigitalSignature:
+            case ClickMode.Note:
+                AddNoteAt(page, fx, fy);
+                break;
+
+            case ClickMode.Ink:
+                StartInk(page, element, fx, fy);
+                break;
+
+            case var mode when IsDragMode(mode):
                 _drag = new DragState(page, element, _clickMode, new Point(fx, fy));
                 element.CaptureMouse();
                 break;
@@ -123,6 +136,13 @@ public partial class MainWindow
         {
             var (sx, sy) = Normalized(element, e);
             SelectMouseMove(page, element, sx, sy);
+            return;
+        }
+
+        if (_ink is { } ink && ReferenceEquals(ink.Element, element))
+        {
+            var (ix, iy) = Normalized(element, e);
+            AddInkPoint(ix, iy);
             return;
         }
 
@@ -164,6 +184,12 @@ public partial class MainWindow
             if (SelectMouseUp(selPage, selElement, sx, sy)) e.Handled = true;
             return;
         }
+        if (_ink is not null)
+        {
+            FinishInk();
+            e.Handled = true;
+            return;
+        }
         if (_drag is not { } drag || sender is not FrameworkElement element || !ReferenceEquals(drag.Element, element)) return;
         element.ReleaseMouseCapture();
         _drag = null;
@@ -174,7 +200,7 @@ public partial class MainWindow
         var (fx, fy) = Normalized(element, e);
         var rect = new Rect(drag.Start, new Point(fx, fy));
         bool isClick = rect.Width < 0.012 && rect.Height < 0.012;
-        SetClickMode(DefaultMode, string.Empty);
+        if (!IsStickyMode(drag.Mode)) SetClickMode(DefaultMode, string.Empty);
         FinishPlacement(drag.Page, drag.Mode, drag.Start.X, drag.Start.Y, isClick ? null : rect);
     }
 
@@ -218,6 +244,10 @@ public partial class MainWindow
                         : CenteredRect(page, fx, fy, Math.Min(200, page.WidthPt * 0.9), 62);
                 }
                 CompleteSigning(options, page.Index, rect);
+                break;
+
+            default:
+                FinishCommentPlacement(page, mode, fx, fy, dragged);
                 break;
         }
     }
