@@ -102,6 +102,7 @@ typedef struct { const IStreamVtbl *lpVtbl; } IStream;
 typedef void *FPDF_DOCUMENT;
 typedef void *FPDF_PAGE;
 typedef void *FPDF_BITMAP;
+typedef void *FPDF_FORMHANDLE;
 typedef struct
 {
     unsigned long m_FileLen;
@@ -124,7 +125,17 @@ static struct
     int (*BitmapFillRect)(FPDF_BITMAP, int, int, int, int, unsigned long);
     void (*BitmapDestroy)(FPDF_BITMAP);
     void (*RenderPageBitmap)(FPDF_BITMAP, FPDF_PAGE, int, int, int, int, int, int);
+    /* Formularios y firmas: sus apariencias solo se dibujan a través del "entorno de formularios" */
+    FPDF_FORMHANDLE (*InitFormFillEnvironment)(FPDF_DOCUMENT, void *);
+    void (*ExitFormFillEnvironment)(FPDF_FORMHANDLE);
+    void (*OnAfterLoadPage)(FPDF_PAGE, FPDF_FORMHANDLE);
+    void (*OnBeforeClosePage)(FPDF_PAGE, FPDF_FORMHANDLE);
+    void (*FFLDraw)(FPDF_FORMHANDLE, FPDF_BITMAP, FPDF_PAGE, int, int, int, int, int, int);
 } P;
+
+/* FPDF_FORMFILLINFO versión 1 sin funciones: PDFium comprueba cada una antes de llamarla.
+   Solo se usa para que dibuje campos de formulario y el sello visible de las firmas. */
+typedef struct { int version; void *callbacks[64]; } FormInfo;
 
 #define FPDFBitmap_BGRx 3
 #define FPDF_ANNOT 0x01
@@ -172,6 +183,11 @@ static BOOL PdfiumReady(void)
     GET(BitmapFillRect, "FPDFBitmap_FillRect");
     GET(BitmapDestroy, "FPDFBitmap_Destroy");
     GET(RenderPageBitmap, "FPDF_RenderPageBitmap");
+    GET(InitFormFillEnvironment, "FPDFDOC_InitFormFillEnvironment");
+    GET(ExitFormFillEnvironment, "FPDFDOC_ExitFormFillEnvironment");
+    GET(OnAfterLoadPage, "FORM_OnAfterLoadPage");
+    GET(OnBeforeClosePage, "FORM_OnBeforeClosePage");
+    GET(FFLDraw, "FPDF_FFLDraw");
 #undef GET
     P.InitLibrary();
     g_pdfState = 1;
@@ -388,26 +404,37 @@ static void StoreTile(Shared *s, int page, int w, int h, BYTE *px)
     }
 }
 
-static BYTE *RenderPage(FPDF_DOCUMENT doc, int index, int w, int h)
+/* Con g_pdfLock tomado: dibuja la página y encima los formularios y las firmas visibles */
+static BOOL DrawPage(FPDF_DOCUMENT doc, FPDF_FORMHANDLE form, int index, void *pixels, int w, int h, int flags)
+{
+    FPDF_PAGE page = P.LoadPage(doc, index);
+    if (!page) return FALSE;
+    BOOL ok = FALSE;
+    FPDF_BITMAP bitmap = P.BitmapCreateEx(w, h, FPDFBitmap_BGRx, pixels, w * 4);
+    if (bitmap)
+    {
+        P.BitmapFillRect(bitmap, 0, 0, w, h, 0xFFFFFFFF);
+        P.RenderPageBitmap(bitmap, page, 0, 0, w, h, 0, flags);
+        if (form)
+        {
+            P.OnAfterLoadPage(page, form);
+            P.FFLDraw(form, bitmap, page, 0, 0, w, h, 0, flags);
+            P.OnBeforeClosePage(page, form);
+        }
+        P.BitmapDestroy(bitmap);
+        ok = TRUE;
+    }
+    P.ClosePage(page);
+    return ok;
+}
+
+static BYTE *RenderPage(FPDF_DOCUMENT doc, FPDF_FORMHANDLE form, int index, int w, int h)
 {
     SIZE_T bytes = (SIZE_T)w * h * 4;
     BYTE *px = (BYTE *)HeapAlloc(GetProcessHeap(), 0, bytes);
     if (!px) return NULL;
-    BOOL ok = FALSE;
     AcquireSRWLockExclusive(&g_pdfLock);
-    FPDF_PAGE page = P.LoadPage(doc, index);
-    if (page)
-    {
-        FPDF_BITMAP bitmap = P.BitmapCreateEx(w, h, FPDFBitmap_BGRx, px, w * 4);
-        if (bitmap)
-        {
-            P.BitmapFillRect(bitmap, 0, 0, w, h, 0xFFFFFFFF);
-            P.RenderPageBitmap(bitmap, page, 0, 0, w, h, 0, FPDF_ANNOT | FPDF_LCD_TEXT);
-            P.BitmapDestroy(bitmap);
-            ok = TRUE;
-        }
-        P.ClosePage(page);
-    }
+    BOOL ok = DrawPage(doc, form, index, px, w, h, FPDF_ANNOT | FPDF_LCD_TEXT);
     ReleaseSRWLockExclusive(&g_pdfLock);
     if (!ok)
     {
@@ -421,8 +448,12 @@ static DWORD WINAPI Worker(void *arg)
 {
     Shared *s = (Shared *)arg;
     FPDF_DOCUMENT doc = NULL;
+    FPDF_FORMHANDLE form = NULL;
+    FormInfo formInfo;
     HANDLE file = INVALID_HANDLE_VALUE;
     FPDF_FILEACCESS access;
+    memset(&formInfo, 0, sizeof(formInfo));
+    formInfo.version = 1;
     int status = 2, error = 0, count = 0;
     float *sizes = NULL;
 
@@ -454,6 +485,7 @@ static DWORD WINAPI Worker(void *arg)
         }
         if (doc)
         {
+            form = P.InitFormFillEnvironment(doc, &formInfo);
             count = P.GetPageCount(doc);
             if (count <= 0)
                 error = ERR_NOPAGES;
@@ -513,7 +545,7 @@ static DWORD WINAPI Worker(void *arg)
             WaitForSingleObject(s->event, INFINITE);
             continue;
         }
-        BYTE *px = RenderPage(doc, job.page, job.w, job.h);
+        BYTE *px = RenderPage(doc, form, job.page, job.w, job.h);
         AcquireSRWLockExclusive(&s->lock);
         if (px)
             StoreTile(s, job.page, job.w, job.h, px);
@@ -528,6 +560,7 @@ static DWORD WINAPI Worker(void *arg)
     if (doc)
     {
         AcquireSRWLockExclusive(&g_pdfLock);
+        if (form) P.ExitFormFillEnvironment(form);
         P.CloseDocument(doc);
         ReleaseSRWLockExclusive(&g_pdfLock);
     }
@@ -1456,21 +1489,17 @@ static HRESULT STDMETHODCALLTYPE TP_GetThumbnail(void *x, UINT cx, HBITMAP *out,
                 info.bmiHeader.biCompression = BI_RGB;
                 void *bits = NULL;
                 HBITMAP bitmap = CreateDIBSection(NULL, &info, DIB_RGB_COLORS, &bits, NULL, 0);
-                FPDF_PAGE page = bitmap && bits ? P.LoadPage(doc, 0) : NULL;
-                if (page)
+                FormInfo formInfo;
+                memset(&formInfo, 0, sizeof(formInfo));
+                formInfo.version = 1;
+                FPDF_FORMHANDLE form = P.InitFormFillEnvironment(doc, &formInfo);
+                if (bitmap && bits && DrawPage(doc, form, 0, bits, w, h, FPDF_ANNOT))
                 {
-                    FPDF_BITMAP target = P.BitmapCreateEx(w, h, FPDFBitmap_BGRx, bits, w * 4);
-                    if (target)
-                    {
-                        P.BitmapFillRect(target, 0, 0, w, h, 0xFFFFFFFF);
-                        P.RenderPageBitmap(target, page, 0, 0, w, h, 0, FPDF_ANNOT);
-                        P.BitmapDestroy(target);
-                        *out = bitmap;
-                        bitmap = NULL;
-                        hr = S_OK;
-                    }
-                    P.ClosePage(page);
+                    *out = bitmap;
+                    bitmap = NULL;
+                    hr = S_OK;
                 }
+                if (form) P.ExitFormFillEnvironment(form);
                 if (bitmap) DeleteObject(bitmap);
             }
             P.CloseDocument(doc);
@@ -1556,7 +1585,7 @@ __declspec(dllexport) HRESULT STDMETHODCALLTYPE DllCanUnloadNow(void)
 /* Versión, para comprobar qué componente está instalado */
 __declspec(dllexport) int STDMETHODCALLTYPE PliegoPreviewVersion(void)
 {
-    return 10000; /* 1.0.0 */
+    return 10100; /* 1.1.0: dibuja firmas y formularios */
 }
 
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, void *reserved)

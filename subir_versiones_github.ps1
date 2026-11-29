@@ -7,7 +7,9 @@
 param([string]$Solo = "")
 
 $ErrorActionPreference = "Stop"
-$repo = "OWNER/pliego"
+# owner/repo sale de github_url.txt (no se sube a Git)
+$raizRepo = Split-Path -Parent $MyInvocation.MyCommand.Path
+$repo = ((Get-Content (Join-Path $raizRepo "github_url.txt") -Raw).Trim() -replace '^https://github.com/', '' -replace '\.git$', '')
 $raiz = Split-Path -Parent $MyInvocation.MyCommand.Path
 $log = Join-Path $raiz "releases.log"
 $versiones = Join-Path ([Environment]::GetFolderPath("UserProfile")) "Downloads\Pliego_Versiones"
@@ -49,7 +51,9 @@ $lista = @(
        Texto = "Sello de firma nuevo, pestaña Formato de texto al editar, duplicar texto, zoom escribiendo el porcentaje, ventana de imprimir propia, instalador con «Abrir con» y opción de predeterminado.`n`n**Problema conocido:** la vista previa del Explorador puede dejarlo colgado. Corregido en la 0.9.2." },
     @{ Tag = "v0.9.1"; Carpeta = "v0.9.1_2026-11-29_2025"; Titulo = "Pliego 0.9.1";
        Texto = "Editar una palabra conserva su formato exacto, duplicar tal cual, convertir Word/Excel/PowerPoint a PDF, sello que se adapta al recuadro.`n`n**Problema conocido:** la vista previa del Explorador (hecha con .NET) aún puede dejarlo pensando unos segundos. Corregido en la 0.9.2 con una vista previa nativa." },
-    @{ Tag = "v0.9.2"; Carpeta = "v0.9.2"; Titulo = "Pliego 0.9.2"; Texto = "" }
+    @{ Tag = "v0.9.2"; Carpeta = "v0.9.2_2026-11-29_2156"; Titulo = "Pliego 0.9.2";
+       Texto = "Vista previa del Explorador nativa (sin .NET), rellenar como en papel (✓ ✗ ● y fecha), Office a PDF solo en el menú Archivo." },
+    @{ Tag = "v0.9.3"; Carpeta = "v0.9.3"; Titulo = "Pliego 0.9.3"; Texto = "" }
 )
 
 $ok = $true
@@ -58,10 +62,10 @@ foreach ($v in $lista) {
     $carpeta = Join-Path $versiones $v.Carpeta
     $instalador = Join-Path $carpeta "instalador\PliegoSetup.exe"
     $app = Join-Path $carpeta "aplicacion"
-    if ($v.Tag -eq "v0.9.2") {
+    if ($v.Tag -eq "v0.9.3") {
         $instalador = Join-Path $raiz "instalador\PliegoSetup.exe"
         $app = Join-Path $raiz "publish\app"
-        $notas = Join-Path $raiz "selftest\notas_092.md"
+        $notas = Join-Path $raiz "selftest\notas_093.md"
         if (Test-Path $notas) { $v.Texto = [IO.File]::ReadAllText($notas, [Text.Encoding]::UTF8) }  # texto simple (Get-Content añade propiedades que GitHub rechaza)
     }
     if (-not (Test-Path $app) -and -not (Test-Path $instalador)) { Log "SALTADA $($v.Tag): no están sus archivos"; continue }

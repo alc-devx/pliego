@@ -4,7 +4,7 @@ Editor de PDF de escritorio para **Windows 10 y 11**: ver, organizar, editar, co
 con certificado digital** (FNMT, DNIe, certificados de empresa). Hecho en C# con WPF (.NET 10) y PDFium,
 el motor PDF de Chrome. *(El nombre es provisional.)*
 
-Versión actual: **0.9.2** · Cada versión, con su instalador, está en **Releases** de GitHub.
+Versión actual: **0.9.3** · Cada versión, con su instalador, está en **Releases** de GitHub.
 
 ## Instalar
 
@@ -58,7 +58,7 @@ Al no estar firmado con un certificado de editor, Windows SmartScreen puede avis
 - Firma digital PAdES con los certificados de Windows: lista solo los válidos y distingue persona
   física, representante, sello de empresa, DNIe… Sello visible con la firma manuscrita, sello de
   tiempo (RFC 3161) y validación a largo plazo (LTV). Varias firmas por documento. Verificar firmas.
-- Sello visible con emblema, nombre, «en representación de», fecha con zona horaria y emisor del certificado.
+- Sello visible sobrio (como el de Adobe o Autofirma): «Firmado digitalmente por», nombre, «en representación de», NIF opcional, fecha con zona horaria y emisor del certificado.
 - Las firmas se comprueban con un validador independiente (poppler `pdfsig`): «Signature is Valid».
 - Importar certificados .pfx/.p12.
 
@@ -100,6 +100,7 @@ src/Pliego.Setup/      Instalador (.NET Framework 4.8, funciona en cualquier Win
 
 | Versión | Fecha | Novedades |
 |---|---|---|
+| 0.9.3 | 29/11/2026 | Sello de firma sobrio (como Adobe o Autofirma), las firmas visibles y los formularios se ven en la vista previa y en las miniaturas del Explorador |
 | 0.9.2 | 29/11/2026 | Vista previa del Explorador **nativa** (el Explorador ya no se queda pensando), rellenar como en papel (✓ ✗ ● y fecha), conversión de Office solo en el menú Archivo, versiones publicadas en Releases |
 | 0.9.1 | 29/11/2026 | Editar una palabra conservando su formato exacto, duplicar tal cual, Word/Excel/PowerPoint a PDF, sello que se adapta al tamaño |
 | 0.9 | 29/11/2026 | Sello de firma nuevo, pestaña Formato de texto, duplicar texto, zoom escrito a mano, ventana de imprimir propia, vista previa con zoom, instalador con «Abrir con» y predeterminado |
