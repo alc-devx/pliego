@@ -22,7 +22,7 @@ if exist ".git" (
 if errorlevel 1 goto fail
 rem Autor de los commits: se usa el global si existe; si no, solo para este repositorio
 "%GIT%" config user.name >nul 2>&1 || "%GIT%" config user.name "alc"
-"%GIT%" config user.email >nul 2>&1 || "%GIT%" config user.email "171972557+AleLuqueCaz@users.noreply.github.com"
+"%GIT%" config user.email >nul 2>&1 || "%GIT%" config user.email "171972557+alc-devx@users.noreply.github.com"
 "%GIT%" config core.autocrlf true
 
 rem --- Versión 0.7 (con su fecha real) ---

@@ -6,9 +6,9 @@ el motor PDF de Chrome. *(El nombre es provisional.)*
 
 Versión actual: **0.9.3**
 
-### ⬇️ [Descargar Pliego (PliegoSetup.exe)](https://github.com/AleLuqueCaz/pliego/releases/latest/download/PliegoSetup.exe)
+### ⬇️ [Descargar Pliego (PliegoSetup.exe)](https://github.com/alc-devx/pliego/releases/latest/download/PliegoSetup.exe)
 
-Última versión, para Windows 10 y 11 de 64 bits. Versiones anteriores: [Releases](https://github.com/AleLuqueCaz/pliego/releases).
+Última versión, para Windows 10 y 11 de 64 bits. Versiones anteriores: [Releases](https://github.com/alc-devx/pliego/releases).
 
 ## Instalar
 
