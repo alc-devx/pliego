@@ -23,6 +23,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Resource Include="logo.png" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- PDFium (motor PDF de Chrome), binarios precompilados. Licencia BSD/Apache. -->
     <PackageReference Include="bblanchon.PDFium.Win32" Version="130.0.6721" />
     <!-- La criptografía para las firmas (System.Security.Cryptography.Pkcs) viene incluida en .NET 10 -->

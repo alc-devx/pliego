@@ -607,9 +607,7 @@
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="20">
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-                            <Border Width="46" Height="46" CornerRadius="10" Background="{StaticResource Accent}">
-                                <TextBlock Style="{StaticResource Glyph}" Text="&#xEA90;" FontSize="24" Foreground="White" HorizontalAlignment="Center" />
-                            </Border>
+                            <Image Source="logo.png" Width="56" Height="56" RenderOptions.BitmapScalingMode="HighQuality" />
                             <TextBlock Text="Pliego" FontSize="34" FontWeight="SemiBold" Foreground="#163A5C" Margin="12,0,0,0" VerticalAlignment="Center" />
                         </StackPanel>
                         <TextBlock Text="Ver, editar, organizar y firmar PDF. Arrastra aquí un PDF o imágenes, o elige una opción."

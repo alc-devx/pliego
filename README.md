@@ -1,113 +1,87 @@
 # Pliego
 
-Editor de PDF de escritorio para Windows 10 y 11 (nombre provisional).
-Hecho en C# con WPF (.NET 10) y el motor PDFium.
+Editor de PDF de escritorio para **Windows 10 y 11**: ver, organizar, editar, comentar, rellenar y **firmar
+con certificado digital** (FNMT, DNIe, certificados de empresa). Hecho en C# con WPF (.NET 10) y PDFium,
+el motor PDF de Chrome. *(El nombre es provisional.)*
 
-## Qué hace (versión 0.7)
+Versión actual: **0.8** · Historial: ver la tabla de versiones al final.
 
-- Ver PDFs: desplazamiento continuo, miniaturas, zoom (Ctrl + rueda), ir a página
-- Buscar texto con resaltado (Ctrl+F, Intro/F3 siguiente, Mayús+F3 anterior)
-- Girar, eliminar, subir y bajar páginas (selección múltiple en las miniaturas)
-- Insertar otro PDF o imágenes en cualquier posición
-- Combinar varios PDF en uno nuevo
-- Crear un PDF a partir de imágenes (A4, respeta la orientación de las fotos)
-- Extraer páginas a un PDF nuevo y dividir un PDF en varios archivos
-- PDFs protegidos con contraseña
-- Arrastrar y soltar PDFs o imágenes en la ventana
-- Guardar encima del original de forma segura (se escribe primero en un temporal)
+## Instalar
 
-### Uso general
-- Interfaz tipo cinta (Inicio, Editar, Páginas, Firmar, Ver) con iconos de colores y menú Archivo
-  desplegable con iconos; pantalla de inicio con tarjetas
-- Rellenar formularios PDF: campos marcados en azul, clic para escribir (Tab = siguiente), casillas,
-  listas desplegables; los valores se guardan como en Acrobat. Los formularios XFA solo se ven
-- Explorador de Windows: vista previa de PDF (Alt+P) y miniaturas de la primera página, registradas
-  para el usuario al abrir Pliego (Archivo → Integración con Windows para activarlo/desactivarlo);
-  Pliego aparece en «Abrir con» y en Aplicaciones predeterminadas
-- Imágenes: 8 tiradores (esquinas = proporcional, Mayús = libre; lados = estirar), teclas + y −,
-  «Tamaño y posición…» en cm o %, girar 90°, voltear, recortar, reemplazar, duplicar (Ctrl+D),
-  ajustar al ancho, centrar, traer al frente / enviar al fondo
-- Clic derecho en la página: añadir texto, insertar o pegar imagen, firma manuscrita o firma con
-  certificado justo ahí, seleccionar todo (Ctrl+A); con varios elementos, alinear
-- Selección múltiple: arrastrar un rectángulo en zona vacía o Ctrl+clic; mover/escalar el grupo;
-  flechas del teclado para ajustar (Mayús = 10 puntos)
-- Herramienta «Seleccionar» por defecto: clic en una imagen o texto para seleccionarlo, arrastrar
-  para moverlo, esquina para cambiar el tamaño (imágenes), Supr para borrar, doble clic para
-  editar un texto, botón derecho para guardar/copiar la imagen o añadir texto
-- Pegar imágenes del portapapeles (Ctrl+V), por ejemplo capturas de pantalla
-- Reordenar páginas arrastrando las miniaturas; menú de botón derecho en las miniaturas
-- Imprimir (Ctrl+P) y exportar páginas como imágenes PNG/JPG (96–300 ppp)
-- Documentos recientes en la pantalla de inicio y en Archivo → Recientes
+Descarga `PliegoSetup.exe` (en *Releases*) y ábrelo:
+- Pide permiso de administrador e instala en `Archivos de programa\Pliego`.
+- Crea el acceso en el menú Inicio (aparece al buscar «Pliego») y, si quieres, en el escritorio.
+- Si el equipo no tiene .NET 10 (Escritorio), lo descarga de Microsoft y lo instala.
+- Se desinstala desde *Configuración → Aplicaciones instaladas*.
 
-### Edición (tipo procesador de textos)
-- Modo «Editar texto»: al pasar el ratón se marcan los párrafos; con un clic se edita directamente
-  sobre la página, con barra de formato (negrita, cursiva, fuente, tamaño, color, alineación)
-- Detecta párrafos de varias líneas y su alineación (izquierda, centrado, derecha, justificado);
-  al aplicar, el texto se recoloca en líneas dentro del ancho del párrafo
-- «Añadir texto»: clic en la página y escribir
-- Deshacer / rehacer (Ctrl+Z / Ctrl+Y) para texto, imágenes y operaciones de páginas
-- Fuentes al editar (como Acrobat): 1) la fuente original del PDF si ya contiene todas las letras
-  (idéntico y sin aumentar el tamaño); 2) la misma fuente instalada en Windows, incrustada;
-  3) una fuente estándar parecida. Cada palabra se coloca por separado (no depende del espacio)
-- Limitación: un PDF no tiene flujo de documento; si un párrafo crece, no empuja lo de debajo
+Al no estar firmado con un certificado de editor, Windows SmartScreen puede avisar la primera vez:
+*Más información → Ejecutar de todas formas*.
 
-### Firma
-- Firma manuscrita: se dibuja con el ratón/lápiz o se carga una imagen; se coloca con un clic
-  o arrastrando un rectángulo del tamaño deseado
-  (se guarda en `%LOCALAPPDATA%\Pliego\firma.png`)
-- Firma digital con certificado del almacén de Windows (FNMT, DNIe, de empresa...):
-  PAdES (`ETSI.CAdES.detached`, SHA-256, atributo signing-certificate-v2), sello visible opcional
-  con la firma manuscrita, mediante actualización incremental (admite varias firmas en el mismo PDF)
-- Lista solo los certificados que sirven para firmar (oculta los de pruebas como «localhost»);
-  opción para ver también los caducados o sin clave. Detecta todos los certificados de Windows (usuario y equipo, DNIe/tarjetas con el lector puesto):
-  persona física, representante de empresa, sello de empresa, empleado público; muestra en gris
-  los que no sirven y por qué (caducado, sin clave privada, autofirmado…). Importar .pfx/.p12.
-  Firmar → Certificados del equipo… los lista aunque no haya un PDF abierto
-- El sello de un certificado de representante añade «en representación de EMPRESA»
-- Sello visible limpio: «Firmado digitalmente por Nombre Apellidos» (NIF opcional) con la firma
-  manuscrita encima; se puede dibujar la firma desde la propia ventana de firmar
-- Sello de tiempo RFC 3161 opcional (por defecto http://timestamp.digicert.com)
-- Validación a largo plazo (LTV, PAdES-B-LT): DSS con certificados y listas de revocación (CRL)
-- Ver y comprobar las firmas de un documento (integridad, cambios posteriores, confianza del certificado)
+## Qué hace
 
-## Requisitos para compilar
+**Ver y organizar**
+- Desplazamiento continuo, miniaturas, zoom (Ctrl + rueda), buscar (Ctrl+F) con resaltado.
+- Girar, borrar, mover, insertar (otro PDF o imágenes), extraer y dividir páginas; combinar PDFs;
+  crear un PDF desde fotos o escaneos. Arrastrar y soltar. PDFs con contraseña.
+- Imprimir (Ctrl+P), exportar páginas como imágenes, documentos recientes.
 
-- Windows 10/11 x64
-- .NET 10 SDK (`winget install Microsoft.DotNet.SDK.10`)
+**Editar**
+- Editar el texto como en un procesador de textos: detecta párrafos, alineación, negrita y cursiva y
+  recoloca las líneas. Usa la fuente original del PDF siempre que puede (como Acrobat).
+- Añadir texto, **tablas** (las celdas se escriben como en una hoja de cálculo), **números de página**
+  y **marca de agua**.
+- Imágenes: mover, 8 tiradores, tamaño exacto en cm o %, girar, voltear, recortar, reemplazar, duplicar,
+  alinear, traer al frente / enviar al fondo. Pegar capturas (Ctrl+V).
+- Selección múltiple, flechas para ajustar, deshacer/rehacer (Ctrl+Z / Ctrl+Y), menú de clic derecho.
 
-## Compilar y probar
+**Comentar y rellenar**
+- Resaltar, subrayar y tachar texto; notas adhesivas; rectángulos, círculos y dibujo a mano, con color.
+  Son anotaciones PDF estándar: se ven en cualquier lector.
+- Rellenar formularios PDF (texto, casillas, listas; Tab pasa al siguiente campo).
 
-- `build.cmd`: compila en Debug y ejecuta la autoprueba del motor.
-  - Resultado de compilación: `build.log`
-  - Resultado de las pruebas: `selftest\report.txt`
-- `run.cmd`: abre la aplicación.
+**Firmar**
+- Firma manuscrita (dibujada o desde imagen).
+- Firma digital PAdES con los certificados de Windows: lista solo los válidos y distingue persona
+  física, representante, sello de empresa, DNIe… Sello visible con la firma manuscrita, sello de
+  tiempo (RFC 3161) y validación a largo plazo (LTV). Varias firmas por documento. Verificar firmas.
+- Importar certificados .pfx/.p12.
 
-También se puede abrir `src\Pliego\Pliego.csproj` con Visual Studio 2022/2026 o VS Code.
+**Windows**
+- Vista previa de PDF en el panel del Explorador (Alt+P) y miniaturas de la primera página.
+- «Abrir con Pliego» y aparece en Aplicaciones predeterminadas.
+- Interfaz tipo cinta con iconos; botones para agrandar la interfaz.
+
+## Compilar
+
+Requisitos: Windows 10/11 x64 y el SDK de .NET 10 (`winget install Microsoft.DotNet.SDK.10`).
+
+| Script | Qué hace | Resultado |
+|---|---|---|
+| `build.cmd` | Compila y pasa las ~80 pruebas automáticas | `build.log`, `selftest\report.txt` |
+| `run.cmd` | Abre la versión compilada | |
+| `make_installer.cmd` | Genera el instalador | `instalador\PliegoSetup.exe`, `installer.log` |
 
 ## Estructura
 
 ```
-src/Pliego/
-  Pdf/PdfiumNative.cs     Llamadas a pdfium.dll (P/Invoke)
-  Pdf/PdfDocument.cs      Documento: abrir, renderizar, buscar, editar páginas, guardar
-  Pdf/PdfDocument.Editing.cs  Edición de texto e imágenes
-  Pdf/ImageImport.cs      Imágenes -> páginas PDF
-  Pdf/PdfSigner.cs        Firma PAdES incremental y verificación
-  Pdf/Low/                Lector propio de la estructura PDF (xref, object streams)
-  EditDialogs.cs          Diálogos de edición y firma
-  MainWindow.xaml(.cs)    Interfaz principal
-  PageItem.cs             Modelo de cada página en pantalla
-  Dialogs.cs              Diálogo de texto/contraseña
-  Diagnostics/SelfTest.cs Autoprueba (Pliego.exe --selftest <carpeta>)
+src/Pliego/            Aplicación (WPF)
+  Pdf/                 Motor: PDFium, texto, imágenes, tablas, comentarios, formularios, firma (PAdES, LTV)
+  Pdf/Low/             Lector propio de la estructura PDF (necesario para firmar sin reescribir)
+  MainWindow.*         Ventana: cinta, edición, selección, comentarios, formularios, deshacer…
+  Diagnostics/         Pruebas automáticas (Pliego.exe --selftest <carpeta>)
+src/Pliego.Preview/    Vista previa y miniaturas del Explorador (servidor COM)
+src/Pliego.Setup/      Instalador (.NET Framework 4.8, funciona en cualquier Windows 10/11)
 ```
+
+## Versiones
+
+| Versión | Fecha | Novedades |
+|---|---|---|
+| 0.8 | 29/11/2026 | Comentarios, tablas, números de página, marca de agua, interfaz más grande, instalador, logo |
+| 0.7 | 29/11/2026 | Interfaz tipo cinta, formularios, vista previa del Explorador, filtro de certificados |
+| 0.6 | 28/11/2026 | Edición de texto e imágenes, firma con certificado (versión anterior al control de versiones) |
 
 ## Licencias de terceros
 
-- PDFium (Google): BSD-3-Clause / Apache-2.0
-- Binarios de PDFium: paquete `bblanchon.PDFium.Win32` (pdfium-binaries)
-- System.Security.Cryptography.Pkcs (Microsoft): MIT
-
-## Pendiente (próximas fases)
-
-Rellenar formularios, anotaciones (subrayar, notas, dibujar), mover/redimensionar objetos,
-Word/Excel a PDF, OCR, imprimir, instalador MSI.
+- PDFium (Google): BSD-3-Clause / Apache-2.0, binarios de `bblanchon.PDFium.Win32` (pdfium-binaries).
+- .NET (Microsoft): MIT.
