@@ -90,6 +90,59 @@ public static class UpdateChecker
         }
     }
 
+    /// <summary>
+    /// Descarga el instalador de la última versión publicada a una carpeta temporal. Comprueba que es un programa
+    /// de Windows completo (no una página de error) antes de devolverlo.
+    /// </summary>
+    public static async Task<string> DownloadInstallerAsync(IProgress<int> progress)
+    {
+        string folder = Path.Combine(Path.GetTempPath(), "Pliego", "actualizacion");
+        Directory.CreateDirectory(folder);
+        string path = Path.Combine(folder, "PliegoSetup.exe");
+        string partial = path + ".descargando";
+        using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("Pliego/" + Current);
+        using var response = await http.GetAsync(DirectDownload, HttpCompletionOption.ResponseHeadersRead);
+        response.EnsureSuccessStatusCode();
+        long? total = response.Content.Headers.ContentLength;
+        await using (var input = await response.Content.ReadAsStreamAsync())
+        await using (var output = File.Create(partial))
+        {
+            var buffer = new byte[81920];
+            long done = 0;
+            int read, lastPercent = -1;
+            while ((read = await input.ReadAsync(buffer)) > 0)
+            {
+                await output.WriteAsync(buffer.AsMemory(0, read));
+                done += read;
+                int percent = total is > 0 ? (int)(done * 100 / total.Value) : 0;
+                if (percent != lastPercent) progress.Report(lastPercent = percent);
+            }
+        }
+        var info = new FileInfo(partial);
+        byte[] head = new byte[2];
+        using (var check = File.OpenRead(partial)) check.ReadExactly(head);
+        if (info.Length < 1_000_000 || head[0] != (byte)'M' || head[1] != (byte)'Z' || (total is > 0 && info.Length != total))
+            throw new InvalidDataException("La descarga no es un instalador válido (está incompleta o no es un programa).");
+        File.Move(partial, path, overwrite: true);
+        return path;
+    }
+
+    /// <summary>Versión que trae un instalador descargado (la de su archivo), o null si no se puede leer.</summary>
+    public static Version? InstallerVersion(string path)
+    {
+        try
+        {
+            var info = System.Diagnostics.FileVersionInfo.GetVersionInfo(path);
+            return ParseTag(info.ProductVersion) ?? (info.FileMajorPart > 0 || info.FileMinorPart > 0
+                ? new Version(info.FileMajorPart, info.FileMinorPart, info.FileBuildPart) : null);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
     /// <summary>Resumen corto de las novedades (primeras líneas, sin formato).</summary>
     public static string ShortNotes(string notes, int maxLines = 8)
     {

@@ -4,7 +4,7 @@ Editor de PDF de escritorio para **Windows 10 y 11**: ver, organizar, editar, co
 con certificado digital** (FNMT, DNIe, certificados de empresa). Hecho en C# con WPF (.NET 10) y PDFium,
 el motor PDF de Chrome. *(El nombre es provisional.)*
 
-Versión actual: **0.9.7**
+Versión actual: **0.9.8**
 
 ### ⬇️ [Descargar Pliego (PliegoSetup.exe)](https://github.com/alc-devx/pliego/releases/latest/download/PliegoSetup.exe)
 
@@ -20,7 +20,8 @@ Descarga `PliegoSetup.exe` con el enlace de arriba y ábrelo:
 - Opción para usarlo como programa predeterminado de los PDF. Windows pide confirmarlo y Pliego guía según la versión:
   en Windows 11 abre su ficha en Configuración («Establecer como predeterminado»); en Windows 10 abre la ventana
   «¿Cómo quieres abrir los archivos .pdf?», donde basta elegir Pliego y Aceptar.
-- Avisa cuando hay una versión nueva (botón verde arriba a la derecha). Solo consulta la página pública de versiones
+- Se actualiza sola: cuando hay una versión nueva aparece un botón verde arriba a la derecha; al aceptar, Pliego la
+  descarga, se instala y vuelve a abrirse (si algo falla, se queda la versión anterior). Solo consulta la página pública de versiones
   de GitHub, como mucho una vez al día, sin enviar datos; se desactiva en *Archivo → Avisar cuando haya una versión nueva*.
 - Se desinstala desde *Configuración → Aplicaciones instaladas* (devuelve la vista previa que hubiera antes).
 
@@ -118,6 +119,7 @@ src/Pliego.Setup/      Instalador (.NET Framework 4.8, funciona en cualquier Win
 
 | Versión | Fecha | Novedades |
 |---|---|---|
+| 0.9.8 | 01/12/2026 | Actualización automática desde Pliego (descarga, instala y vuelve a abrir), con vuelta a la versión anterior si la instalación falla |
 | 0.9.7 | 30/11/2026 | Edición de texto más fiable (anchos reales, espacios al copiar, fuente equivalente de Windows, fuente incrustada solo en parte), Windows 10: predeterminado desde el instalador, vista previa general de Windows se restaura al desactivar |
 | 0.9.6 | 30/11/2026 | Aviso de versión nueva y Archivo → Buscar actualizaciones, sugerencia de OCR al abrir un escaneo, permiso de rellenar/comentar al proteger con contraseña, correcciones (Ctrl+F tras el OCR, menús sin documento) |
 | 0.9.5 | 30/11/2026 | Herramientas como Acrobat Pro: OCR, tachado definitivo, contraseña AES-256, comparar documentos y exportar a Word. «Predeterminado» guiado según Windows 10 u 11. Instalador compatible con Windows 10 (TLS 1.2) |

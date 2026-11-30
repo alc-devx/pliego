@@ -215,7 +215,7 @@ public partial class MainWindow : Window
 
     private void Window_Closing(object? sender, CancelEventArgs e)
     {
-        if (!ConfirmDiscard())
+        if (!_closingForUpdate && !ConfirmDiscard())
         {
             e.Cancel = true;
             return;

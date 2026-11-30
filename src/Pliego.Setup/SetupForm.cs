@@ -1,5 +1,6 @@
 using System;
 using System.Drawing;
+using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -23,9 +24,12 @@ internal sealed class SetupForm : Form
     private bool _busy, _finished;
     private readonly CancellationTokenSource _cts = new();
 
-    public SetupForm(bool uninstall)
+    private readonly bool _update;
+
+    public SetupForm(bool uninstall, bool update = false)
     {
         _uninstall = uninstall;
+        _update = update;
         Text = uninstall ? "Desinstalar Pliego" : "Instalar Pliego";
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
@@ -68,6 +72,18 @@ internal sealed class SetupForm : Form
                          (runtime ? "" : "\n\nTambién se descargará e instalará .NET 10 de Microsoft (unos 60 MB), que Pliego necesita.") +
                          "\n\nLos PDF se verán en la vista previa del Explorador (Alt+P) y Pliego saldrá en «Abrir con».";
             _ok.Text = "Instalar";
+            if (update)
+            {
+                // Actualización pedida desde Pliego: sin opciones, empieza sola y al terminar vuelve a abrir Pliego
+                _title.Text = $"Actualizando Pliego a la {Installer.Version}";
+                _text.Text = "Pliego se está actualizando. Tus documentos y ajustes no se tocan.\n\nAl terminar se abrirá Pliego de nuevo.";
+                _desktop.Checked = Installer.HasDesktopShortcut;
+                _desktop.Visible = _default.Visible = false;
+                _default.Checked = false;
+                _launch.Checked = true;
+                _ok.Enabled = false;
+                Shown += async (_, _) => await RunUpdateAsync();
+            }
         }
 
         _ok.Click += async (_, _) => await OkClickedAsync();
@@ -80,6 +96,28 @@ internal sealed class SetupForm : Form
         {
             if (_busy) e.Cancel = true;
         };
+    }
+
+    private async Task RunUpdateAsync()
+    {
+        // Pliego se cierra al lanzar la actualización: se le da un momento
+        _status.Visible = true;
+        _status.Text = "Esperando a que se cierre Pliego…";
+        for (int i = 0; i < 40 && Installer.IsPliegoRunning(); i++) await Task.Delay(500);
+        if (Installer.IsPliegoRunning())
+        {
+            _ok.Enabled = true;
+            _status.Text = "Cierra Pliego (guardando tus cambios) y pulsa Instalar.";
+            return;
+        }
+        await OkClickedAsync();
+        // Haya ido bien o no (si falló, se volvió a la versión anterior y ya se ha avisado), Pliego se vuelve a abrir
+        if (File.Exists(Installer.AppExe))
+        {
+            try { Installer.LaunchAsUser(); } catch (Exception) { /* se abre desde el menú Inicio */ }
+        }
+        _busy = false;
+        Close();
     }
 
     private async Task OkClickedAsync()

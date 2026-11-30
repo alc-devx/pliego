@@ -61,7 +61,9 @@ $lista = @(
        Texto = "Herramientas como Acrobat Pro: OCR, tachado definitivo, contraseña AES-256, comparar y exportar a Word. Predeterminado guiado en Windows 10 y 11." },
     @{ Tag = "v0.9.6"; Carpeta = "v0.9.6_2026-11-30_2235"; Titulo = "Pliego 0.9.6";
        Texto = "Aviso de versión nueva, sugerencia de OCR al abrir escaneos, permiso de rellenar/comentar al proteger y correcciones." },
-    @{ Tag = "v0.9.7"; Carpeta = "v0.9.7_2026-11-30_2255"; Titulo = "Pliego 0.9.7"; Texto = "" }
+    @{ Tag = "v0.9.7"; Carpeta = "v0.9.7_2026-11-30_2255"; Titulo = "Pliego 0.9.7";
+       Texto = "Edición de texto más fiable, predeterminado desde el instalador en Windows 10 y vista previa general restaurable." },
+    @{ Tag = "v0.9.8"; Carpeta = "v0.9.8_2026-12-01_0045"; Titulo = "Pliego 0.9.8"; Texto = "" }
 )
 
 $ok = $true

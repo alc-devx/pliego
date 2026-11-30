@@ -57,26 +57,68 @@ public partial class MainWindow
         Update_Click(sender, e);
     }
 
-    private void Update_Click(object sender, RoutedEventArgs e)
+    private bool _closingForUpdate;
+
+    /// <summary>
+    /// Actualizar sin salir de Pliego: descarga el instalador nuevo de GitHub, cierra Pliego y lo instala solo
+    /// (Windows pide permiso de administrador una vez). Al terminar, Pliego se vuelve a abrir.
+    /// </summary>
+    private async void Update_Click(object sender, RoutedEventArgs e)
     {
         if (_update is null) return;
         string notes = UpdateChecker.ShortNotes(_update.Notes);
         var answer = MessageBox.Show(this,
             $"Hay una versión nueva de Pliego: {_update.Version} (tienes la {UpdateChecker.Current}).\n\n" +
             (notes.Length > 0 ? notes + "\n\n" : "") +
-            "¿Descargar el instalador ahora? Se descarga con el navegador; ábrelo al terminar y sustituirá a esta versión " +
-            "(guarda antes lo que tengas abierto).",
-            "Versión nueva de Pliego", MessageBoxButton.YesNo, MessageBoxImage.Information);
+            "¿Actualizar ahora? Pliego descargará la versión nueva, se cerrará y se instalará sola " +
+            "(Windows pedirá permiso para hacer cambios: pulsa «Sí»). Al terminar se abrirá de nuevo.",
+            "Actualizar Pliego", MessageBoxButton.YesNo, MessageBoxImage.Information);
         if (answer != MessageBoxResult.Yes) return;
+        if (!ConfirmDiscard()) return;
+
+        string? installer = null;
         try
         {
-            Process.Start(new ProcessStartInfo(UpdateChecker.DirectDownload) { UseShellExecute = true });
-            SetStatus("Descargando el instalador nuevo en el navegador. Ábrelo cuando termine.");
+            UpdateButton.IsEnabled = false;
+            var progress = new Progress<int>(p => SetStatus($"Descargando la versión nueva de Pliego… {p} %"));
+            installer = await UpdateChecker.DownloadInstallerAsync(progress);
         }
         catch (Exception ex)
         {
-            ShowError("No se pudo abrir el navegador. Descárgalo desde " + UpdateChecker.ReleasesPage, ex);
+            ShowError("No se pudo descargar la versión nueva. Puedes descargarla a mano desde " + UpdateChecker.ReleasesPage, ex);
+            return;
         }
+        finally
+        {
+            UpdateButton.IsEnabled = true;
+        }
+
+        var downloaded = UpdateChecker.InstallerVersion(installer);
+        if (downloaded is not null && downloaded <= UpdateChecker.Current)
+        {
+            ShowUpdate(null);
+            Settings.Set("version-nueva", "");
+            SetStatus($"Ya tienes la última versión de Pliego ({UpdateChecker.Current}).");
+            MessageBox.Show(this, $"Ya tienes la última versión de Pliego ({UpdateChecker.Current}).", "Actualizar Pliego",
+                MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        try
+        {
+            Process.Start(new ProcessStartInfo(installer, "/actualizar") { UseShellExecute = true });
+        }
+        catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223)
+        {
+            SetStatus("Actualización cancelada (no se dio permiso en Windows). Puedes repetirla con el botón verde.");
+            return;
+        }
+        catch (Exception ex)
+        {
+            ShowError("No se pudo iniciar la actualización.", ex);
+            return;
+        }
+        _closingForUpdate = true;
+        Close();
     }
 
     private void UpdateNotify_Click(object sender, RoutedEventArgs e)

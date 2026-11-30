@@ -59,6 +59,9 @@ internal static class Installer
 
     public static bool IsPliegoRunning() => Process.GetProcessesByName("Pliego").Length > 0;
 
+    /// <summary>¿Había acceso directo en el escritorio? (al actualizar se deja como estaba)</summary>
+    public static bool HasDesktopShortcut => File.Exists(DesktopShortcut);
+
     // ------------------------------------------------------------------ instalar
 
     public static void Install(bool desktopShortcut, Action<int, string> progress, CancellationToken cancel)
@@ -83,34 +86,27 @@ internal static class Installer
         StopPreviewHosts();
         CleanSetAside();
 
-        progress(60, "Copiando los archivos de Pliego…");
-        Directory.CreateDirectory(InstallDir);
-        // La vista previa antigua (hecha con .NET) se sustituye por la nativa
-        string previewDir = Path.Combine(InstallDir, "preview");
-        if (Directory.Exists(previewDir))
-            foreach (string old in Directory.GetFiles(previewDir))
-                if (!Path.GetFileName(old).Equals("PliegoPreview.dll", StringComparison.OrdinalIgnoreCase)) TryDelete(old);
-        using (var payload = Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip"))
+        // Copia de la versión instalada: si algo falla al copiar o al comprobar, se deja como estaba
+        string previous = File.Exists(AppExe) ? BackupInstalled(progress) : null;
+        string previousVersion = InstalledVersion();
+        try
         {
-            if (payload == null) throw new InvalidOperationException("Este instalador está incompleto (no lleva los archivos de Pliego).");
-            using var zip = new ZipArchive(payload, ZipArchiveMode.Read);
-            int total = zip.Entries.Count, done = 0;
-            foreach (var entry in zip.Entries)
-            {
-                cancel.ThrowIfCancellationRequested();
-                string target = Path.GetFullPath(Path.Combine(InstallDir, entry.FullName));
-                if (!target.StartsWith(InstallDir, StringComparison.OrdinalIgnoreCase)) continue; // nada fuera de la carpeta
-                if (entry.FullName.EndsWith("/", StringComparison.Ordinal) || entry.FullName.EndsWith("\\", StringComparison.Ordinal))
-                {
-                    Directory.CreateDirectory(target);
-                    continue;
-                }
-                Directory.CreateDirectory(Path.GetDirectoryName(target));
-                CopyWithRetry(target, () => entry.ExtractToFile(target, true));
-                done++;
-                progress(60 + 25 * done / Math.Max(1, total), "Copiando " + entry.Name);
-            }
+            progress(60, "Copiando los archivos de Pliego…");
+            Directory.CreateDirectory(InstallDir);
+            CopyPayload(progress, cancel);
+            progress(86, "Comprobando la instalación…");
+            VerifyPayload();
         }
+        catch (Exception ex)
+        {
+            if (previous == null) throw;
+            progress(60, "Algo falló: volviendo a la versión anterior…");
+            RestoreBackup(previous);
+            if (ex is OperationCanceledException) throw;
+            throw new InvalidOperationException(
+                $"No se pudo instalar la versión {Version}: {ex.Message}\n\nSe ha dejado la versión que tenías ({previousVersion ?? "anterior"}), que sigue funcionando.", ex);
+        }
+        if (previous != null) TryDeleteDirectory(previous);
 
         progress(88, "Creando el desinstalador y los accesos directos…");
         string self = Assembly.GetExecutingAssembly().Location;
@@ -150,6 +146,119 @@ internal static class Installer
             }
         }
         progress(100, "Pliego está instalado.");
+    }
+
+    // ------------------------------------------------------------------ copiar, comprobar y volver atrás
+
+    private static void CopyPayload(Action<int, string> progress, CancellationToken cancel)
+    {
+        // La vista previa antigua (hecha con .NET) se sustituye por la nativa
+        string previewDir = Path.Combine(InstallDir, "preview");
+        if (Directory.Exists(previewDir))
+            foreach (string old in Directory.GetFiles(previewDir))
+                if (!Path.GetFileName(old).Equals("PliegoPreview.dll", StringComparison.OrdinalIgnoreCase)) TryDelete(old);
+        using (var payload = Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip"))
+    {
+            if (payload == null) throw new InvalidOperationException("Este instalador está incompleto (no lleva los archivos de Pliego).");
+            using var zip = new ZipArchive(payload, ZipArchiveMode.Read);
+            int total = zip.Entries.Count, done = 0;
+            foreach (var entry in zip.Entries)
+            {
+                cancel.ThrowIfCancellationRequested();
+                string target = Path.GetFullPath(Path.Combine(InstallDir, entry.FullName));
+                if (!target.StartsWith(InstallDir, StringComparison.OrdinalIgnoreCase)) continue; // nada fuera de la carpeta
+                if (entry.FullName.EndsWith("/", StringComparison.Ordinal) || entry.FullName.EndsWith("\\", StringComparison.Ordinal))
+                {
+                    Directory.CreateDirectory(target);
+                    continue;
+                }
+                Directory.CreateDirectory(Path.GetDirectoryName(target));
+                CopyWithRetry(target, () => entry.ExtractToFile(target, true));
+                done++;
+                progress(60 + 25 * done / Math.Max(1, total), "Copiando " + entry.Name);
+            }
+        }
+    }
+
+    /// <summary>Cada archivo del paquete está en la carpeta con su tamaño exacto, y Pliego es la versión esperada.</summary>
+    private static void VerifyPayload()
+    {
+        using (var payload = Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip"))
+        using (var zip = new ZipArchive(payload, ZipArchiveMode.Read))
+            foreach (var entry in zip.Entries)
+            {
+                if (entry.FullName.EndsWith("/", StringComparison.Ordinal) || entry.FullName.EndsWith("\\", StringComparison.Ordinal)) continue;
+                var file = new FileInfo(Path.Combine(InstallDir, entry.FullName));
+                if (!file.Exists || file.Length != entry.Length)
+                    throw new IOException($"El archivo {entry.FullName} no se copió bien.");
+            }
+        string installed = InstalledVersion();
+        if (installed != null && !installed.StartsWith(Version, StringComparison.Ordinal))
+            throw new IOException($"Tras copiar, Pliego sigue siendo la versión {installed}.");
+    }
+
+    /// <summary>Versión de Pliego instalada ahora mismo (null si no hay).</summary>
+    public static string InstalledVersion()
+    {
+        try
+        {
+            string dll = Path.Combine(InstallDir, "Pliego.dll");
+            if (!File.Exists(dll)) return null;
+            string v = FileVersionInfo.GetVersionInfo(dll).ProductVersion ?? "";
+            int plus = v.IndexOf('+');
+            return plus > 0 ? v.Substring(0, plus) : v;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    private static string BackupFolder => InstallDir + ".copia-anterior";
+
+    private static string BackupInstalled(Action<int, string> progress)
+    {
+        progress(57, "Guardando una copia de la versión instalada…");
+        string backup = BackupFolder;
+        TryDeleteDirectory(backup);
+        foreach (string file in Directory.GetFiles(InstallDir, "*", SearchOption.AllDirectories))
+        {
+            if (Path.GetExtension(file).StartsWith(".antiguo", StringComparison.OrdinalIgnoreCase)) continue;
+            string target = Path.Combine(backup, file.Substring(InstallDir.Length).TrimStart('\\'));
+            Directory.CreateDirectory(Path.GetDirectoryName(target));
+            File.Copy(file, target, true);
+        }
+        return backup;
+    }
+
+    private static void RestoreBackup(string backup)
+    {
+        foreach (string file in Directory.GetFiles(backup, "*", SearchOption.AllDirectories))
+        {
+            string target = Path.Combine(InstallDir, file.Substring(backup.Length).TrimStart('\\'));
+            Directory.CreateDirectory(Path.GetDirectoryName(target));
+            try
+            {
+                CopyWithRetry(target, () => File.Copy(file, target, true));
+            }
+            catch (Exception)
+            {
+                // se sigue con el resto: es mejor dejar lo máximo posible como estaba
+            }
+        }
+        TryDeleteDirectory(backup);
+    }
+
+    private static void TryDeleteDirectory(string dir)
+    {
+        try
+        {
+            if (Directory.Exists(dir)) Directory.Delete(dir, true);
+        }
+        catch (Exception)
+        {
+            // se borrará en la próxima instalación
+        }
     }
 
     // ------------------------------------------------------------------ integración con Windows (todos los usuarios)
