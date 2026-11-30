@@ -158,7 +158,7 @@ internal static class Installer
             foreach (string old in Directory.GetFiles(previewDir))
                 if (!Path.GetFileName(old).Equals("PliegoPreview.dll", StringComparison.OrdinalIgnoreCase)) TryDelete(old);
         using (var payload = Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip"))
-    {
+        {
             if (payload == null) throw new InvalidOperationException("Este instalador está incompleto (no lleva los archivos de Pliego).");
             using var zip = new ZipArchive(payload, ZipArchiveMode.Read);
             int total = zip.Entries.Count, done = 0;
