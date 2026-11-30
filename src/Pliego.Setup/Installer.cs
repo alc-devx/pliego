@@ -323,7 +323,10 @@ internal static class Installer
         if (file == null)
         {
             progress(5, "Descargando .NET 10 de Microsoft (unos 60 MB)…");
-            ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | (SecurityProtocolType)12288; // TLS 1.2 y 1.3
+            // TLS 1.2 y, si el sistema lo admite, 1.3. Windows 10 no tiene TLS 1.3: pedirlo da
+            // «El protocolo de seguridad solicitado no es compatible», así que ahí se usa solo TLS 1.2.
+            try { ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | (SecurityProtocolType)12288; }
+            catch (NotSupportedException) { ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12; }
             file = Path.Combine(Path.GetTempPath(), "windowsdesktop-runtime-10-win-x64.exe");
             using var client = new WebClient();
             var done = new ManualResetEventSlim();

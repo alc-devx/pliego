@@ -39,16 +39,7 @@ public partial class MainWindow
     private void DefaultBannerYes_Click(object sender, RoutedEventArgs e)
     {
         DefaultBanner.Visibility = Visibility.Collapsed;
-        try
-        {
-            ShellIntegration.RegisterOpenWith();
-            ShellIntegration.OpenDefaultAppsSettings();
-            SetStatus("En la configuración de Windows, pulsa «Establecer como predeterminado» (o elige Pliego para «.pdf»).");
-        }
-        catch (Exception ex)
-        {
-            ShowError("No se pudo abrir la configuración.", ex);
-        }
+        MakeDefaultPdfApp(explainFirst: true);
     }
 
     private void DefaultBannerNo_Click(object sender, RoutedEventArgs e)
@@ -84,26 +75,65 @@ public partial class MainWindow
     private void DefaultApp_Click(object sender, RoutedEventArgs e)
     {
         RefreshShellMenu();
+        MakeDefaultPdfApp(explainFirst: true);
+    }
+
+    /// <summary>
+    /// Deja Pliego como programa de los PDF guiando según la versión de Windows:
+    /// en Windows 10 con la ventana «Abrir con» de Windows; en Windows 11 con la ficha de Pliego en Configuración.
+    /// </summary>
+    private void MakeDefaultPdfApp(bool explainFirst)
+    {
+        const string title = "Abrir los PDF con Pliego";
         try
         {
             if (ShellIntegration.IsDefaultPdfApp())
             {
                 MessageBox.Show(this, "Pliego ya es el programa predeterminado: los PDF se abren con Pliego al hacer doble clic.\n\n" +
                                       "Para cambiarlo, ve a Configuración → Aplicaciones → Aplicaciones predeterminadas.",
-                    "Abrir los PDF con Pliego", MessageBoxButton.OK, MessageBoxImage.Information);
+                    title, MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
-            ShellIntegration.RegisterOpenWith();
-            MessageBox.Show(this,
-                "Se abrirá la configuración de Windows con Pliego. Pulsa «Establecer como predeterminado» arriba " +
-                "(en Windows 10: busca «.pdf» y elige Pliego).\n\n" +
-                "Windows no permite que un programa se ponga solo como predeterminado: lo tienes que confirmar tú.",
-                "Abrir los PDF con Pliego", MessageBoxButton.OK, MessageBoxImage.Information);
-            ShellIntegration.OpenDefaultAppsSettings();
+            if (explainFirst)
+            {
+                string how = ShellIntegration.IsWindows11
+                    ? "Se abrirá la Configuración de Windows 11 en la ficha de Pliego.\n\n" +
+                      "Pulsa el botón «Establecer como predeterminado» de arriba y vuelve aquí."
+                    : "Se abrirá una ventana de Windows 10 que pregunta con qué programa abrir los archivos .pdf.\n\n" +
+                      "Haz clic en «Pliego» (si no aparece, pulsa «Más aplicaciones») y luego en «Aceptar».";
+                if (MessageBox.Show(this, how + "\n\nWindows no deja que un programa se ponga solo como predeterminado: lo confirmas tú.",
+                        title, MessageBoxButton.OKCancel, MessageBoxImage.Information) != MessageBoxResult.OK) return;
+            }
+            var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+            var result = ShellIntegration.MakeDefault(hwnd);
+            RefreshShellMenu();
+            switch (result)
+            {
+                case ShellIntegration.DefaultAppResult.NowDefault:
+                    DefaultBanner.Visibility = Visibility.Collapsed;
+                    SetStatus("Listo: los PDF ya se abren con Pliego al hacer doble clic.");
+                    MessageBox.Show(this, "Listo. A partir de ahora los PDF se abren con Pliego al hacer doble clic.",
+                        title, MessageBoxButton.OK, MessageBoxImage.Information);
+                    break;
+                case ShellIntegration.DefaultAppResult.Cancelled:
+                    SetStatus("No se cambió el programa de los PDF. Puedes repetirlo en Archivo → Integración con Windows.");
+                    break;
+                case ShellIntegration.DefaultAppResult.OpenedSettings when !ShellIntegration.IsWindows11:
+                    MessageBox.Show(this,
+                        "Se ha abierto la Configuración de Windows 10. Para terminar:\n\n" +
+                        "1. Baja hasta el final y pulsa «Elegir aplicaciones predeterminadas por tipo de archivo».\n" +
+                        "2. Busca «.pdf» en la lista (están por orden alfabético).\n" +
+                        "3. Pulsa el programa que tiene al lado y elige «Pliego».",
+                        title, MessageBoxButton.OK, MessageBoxImage.Information);
+                    break;
+                default:
+                    SetStatus("En la Configuración de Windows, pulsa «Establecer como predeterminado» y vuelve aquí.");
+                    break;
+            }
         }
         catch (Exception ex)
         {
-            ShowError("No se pudo abrir la configuración.", ex);
+            ShowError("No se pudo cambiar el programa de los PDF.", ex);
         }
     }
 

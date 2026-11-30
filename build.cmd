@@ -19,6 +19,6 @@ if errorlevel 1 (
 echo BUILD_OK >> build.log
 
 if exist selftest\report.txt del /q selftest\report.txt
-start "" /wait "src\Pliego\bin\Debug\net10.0-windows\Pliego.exe" --selftest "%~dp0selftest"
+start "" /wait "src\Pliego\bin\Debug\net10.0-windows10.0.19041.0\Pliego.exe" --selftest "%~dp0selftest"
 echo SELFTEST_EXIT=%errorlevel% >> build.log
 echo [%date% %time%] Terminado >> build.log

@@ -17,11 +17,12 @@ public partial class MainWindow
 
     /// <summary>Herramientas que siguen activas tras usarlas (para resaltar varias frases seguidas).</summary>
     private static bool IsStickyMode(ClickMode mode) =>
-        mode is ClickMode.Highlight or ClickMode.Underline or ClickMode.StrikeOut or ClickMode.Ink;
+        mode is ClickMode.Highlight or ClickMode.Underline or ClickMode.StrikeOut or ClickMode.Ink or ClickMode.Redact;
 
     private static bool IsDragMode(ClickMode mode) =>
         mode is ClickMode.PlaceImage or ClickMode.PlaceHandwriting or ClickMode.PlaceDigitalSignature or ClickMode.PlaceTable
-            or ClickMode.Highlight or ClickMode.Underline or ClickMode.StrikeOut or ClickMode.Rectangle or ClickMode.Ellipse;
+            or ClickMode.Highlight or ClickMode.Underline or ClickMode.StrikeOut or ClickMode.Rectangle or ClickMode.Ellipse
+            or ClickMode.Redact;
 
     // ------------------------------------------------------------------ colores
 
@@ -212,6 +213,13 @@ public partial class MainWindow
                     RefreshPage(page.Index);
                     SetStatus($"Marcado ({lines} {(lines == 1 ? "línea" : "líneas")}). Sigue arrastrando para marcar más, o Esc.");
                 });
+                break;
+            }
+
+            case ClickMode.Redact:
+            {
+                if (dragged is { Width: > 0.003, Height: > 0.003 } zone) ApplyRedaction(page, zone);
+                else SetStatus("Arrastra un rectángulo sobre lo que quieras tachar.");
                 break;
             }
 

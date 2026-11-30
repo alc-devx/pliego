@@ -2,7 +2,9 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net10.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <!-- 19041 para el OCR de Windows (Windows.Media.Ocr); funciona desde Windows 10 1809 -->
+    <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
     <UseWPF>true</UseWPF>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -17,7 +19,7 @@
     <AssemblyName>Pliego</AssemblyName>
     <RootNamespace>Pliego</RootNamespace>
     <Product>Pliego</Product>
-    <Version>0.9.4</Version>
+    <Version>0.9.5</Version>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>pliego.ico</ApplicationIcon>
   </PropertyGroup>

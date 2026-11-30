@@ -15,7 +15,7 @@ public partial class MainWindow
     {
         None, Select, EditText, AddText, PlaceImage, PlaceHandwriting, PlaceDigitalSignature,
         PlaceTable, Highlight, Underline, StrikeOut, Note, Rectangle, Ellipse, Ink,
-        MarkCheck, MarkCross, MarkDot, MarkDate
+        MarkCheck, MarkCross, MarkDot, MarkDate, Redact
     }
 
     private ClickMode _clickMode = ClickMode.None;

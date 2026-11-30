@@ -55,7 +55,9 @@ $lista = @(
        Texto = "Vista previa del Explorador nativa (sin .NET), rellenar como en papel (✓ ✗ ● y fecha), Office a PDF solo en el menú Archivo." },
     @{ Tag = "v0.9.3"; Carpeta = "v0.9.3_2026-11-29_2337"; Titulo = "Pliego 0.9.3";
        Texto = "Sello de firma sobrio (como Adobe o Autofirma) y las firmas visibles y los formularios se ven en la vista previa y las miniaturas del Explorador." },
-    @{ Tag = "v0.9.4"; Carpeta = "v0.9.4_2026-11-30_0056"; Titulo = "Pliego 0.9.4"; Texto = "" }
+    @{ Tag = "v0.9.4"; Carpeta = "v0.9.4_2026-11-30_0056"; Titulo = "Pliego 0.9.4";
+       Texto = "El instalador actualiza aunque el Explorador esté usando la vista previa o las miniaturas de Pliego." },
+    @{ Tag = "v0.9.5"; Carpeta = "v0.9.5_2026-11-30_2014"; Titulo = "Pliego 0.9.5"; Texto = "" }
 )
 
 $ok = $true

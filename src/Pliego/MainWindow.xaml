@@ -304,6 +304,20 @@
                                 <Button Style="{StaticResource Big}" Foreground="{StaticResource EditColor}" Tag="&#xE80A;" Content="Insertar tabla" Click="Table_Click" ToolTip="Crear una tabla con sus celdas y colocarla en la página" />
                             </StackPanel>
                         </HeaderedContentControl>
+                        <HeaderedContentControl Style="{StaticResource Group}" Header="Herramientas avanzadas">
+                            <StackPanel Orientation="Horizontal">
+                                <Button Style="{StaticResource Big}" Foreground="{StaticResource EditColor}" Tag="&#xE721;" Content="Reconocer texto" Click="Ocr_Click"
+                                        ToolTip="OCR: convierte un escaneo en texto que se puede buscar, seleccionar y copiar (con el motor de Windows, sin internet)" />
+                                <Button Style="{StaticResource Big}" Foreground="#B42318" Tag="&#xE74D;" Content="Tachar datos" Click="Redact_Click"
+                                        ToolTip="Tachado definitivo (como «Redactar» en Acrobat): arrastra sobre DNI, cuentas, nombres…&#x0a;Se borran de verdad del PDF y quedan tapados en negro." />
+                                <Button Style="{StaticResource Big}" Foreground="{StaticResource EditColor}" Tag="&#xE72E;" Content="Contraseña" Click="Protect_Click"
+                                        ToolTip="Guardar una copia protegida con contraseña (cifrado AES de 256 bits)" />
+                                <Button Style="{StaticResource Big}" Foreground="{StaticResource EditColor}" Tag="&#xE8AB;" Content="Comparar" Click="Compare_Click"
+                                        ToolTip="Comparar este PDF con otro y ver qué texto se ha quitado o añadido" />
+                                <Button Style="{StaticResource Big}" Foreground="{StaticResource EditColor}" Tag="&#xE8A5;" Content="A Word" Click="ExportWord_Click"
+                                        ToolTip="Exportar a Word (.docx). Con Microsoft Word instalado conserva tablas, columnas e imágenes." />
+                            </StackPanel>
+                        </HeaderedContentControl>
                         <HeaderedContentControl Style="{StaticResource Group}" Header="Selección">
                             <StackPanel>
                                 <Button Style="{StaticResource Small}" Foreground="{StaticResource EditColor}" Tag="&#xE8B3;" Content="Seleccionar todo (Ctrl+A)" Click="SelectAll_Click" />
@@ -542,6 +556,15 @@
                         <MenuItem Header="Convertir un Word, Excel o PowerPoint en PDF…" Click="OfficeToPdf_Click" Foreground="Black"
                                   ToolTip="Para enviar un documento de Office como PDF sin abrir Word o Excel.&#x0a;En las hojas de Excel ajusta el ancho a la página para que no se corten las columnas.&#x0a;Necesita Microsoft Office (o LibreOffice) instalado en el equipo.">
                             <MenuItem.Icon><TextBlock Style="{StaticResource MenuGlyph}" Text="&#xE8A5;" Foreground="{StaticResource EditColor}" /></MenuItem.Icon>
+                        </MenuItem>
+                        <MenuItem x:Name="MenuExportWord" Header="Exportar a Word (.docx)…" Click="ExportWord_Click" Foreground="Black">
+                            <MenuItem.Icon><TextBlock Style="{StaticResource MenuGlyph}" Text="&#xE8A5;" Foreground="{StaticResource EditColor}" /></MenuItem.Icon>
+                        </MenuItem>
+                        <MenuItem x:Name="MenuProtect" Header="Proteger con contraseña…" Click="Protect_Click" Foreground="Black">
+                            <MenuItem.Icon><TextBlock Style="{StaticResource MenuGlyph}" Text="&#xE72E;" Foreground="{StaticResource FileColor}" /></MenuItem.Icon>
+                        </MenuItem>
+                        <MenuItem x:Name="MenuCompare" Header="Comparar con otro PDF…" Click="Compare_Click" Foreground="Black">
+                            <MenuItem.Icon><TextBlock Style="{StaticResource MenuGlyph}" Text="&#xE8AB;" Foreground="{StaticResource ViewColor}" /></MenuItem.Icon>
                         </MenuItem>
                         <Separator />
                         <MenuItem x:Name="MenuSave" Header="Guardar" InputGestureText="Ctrl+S" Click="Save_Click" Foreground="Black">

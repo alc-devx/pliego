@@ -56,6 +56,12 @@ public sealed class PdfFileReader
         }
     }
 
+    /// <summary>Todos los objetos del archivo (los que están en uso), en orden.</summary>
+    public IEnumerable<int> ObjectNumbers =>
+        _xref.Where(e => e.Value.Type is 1 or 2).Select(e => e.Key)
+            .Concat(_scanIndex?.Keys ?? Enumerable.Empty<int>())
+            .Where(n => n > 0).Distinct().OrderBy(n => n).ToList();
+
     public bool IsEncrypted => Trailer?.Get("Encrypt") is not null;
 
     public PdfDict Catalog =>

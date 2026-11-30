@@ -153,6 +153,7 @@ internal static class SelfTest
             RunFormTests(outputFolder, (n, ok, d) => Check(n, ok, d));
             RunCommentAndTableTests(outputFolder, (n, ok, d) => Check(n, ok, d));
             RunMarkTests(outputFolder, (n, ok, d) => Check(n, ok, d));
+            RunProTests(outputFolder, (n, ok, d) => Check(n, ok, d));
             RunInputParsingTests((n, ok, d) => Check(n, ok, d));
             RunOfficeTest(outputFolder, (n, ok, d) => Check(n, ok, d), text => report.AppendLine("INFO  " + text));
             try
@@ -943,6 +944,123 @@ internal static class SelfTest
         var page = reopened.RenderPage(0, 595, 842)!;
         int ink = InkIn(page, 0.13, 0.915, 0.47, 0.945);
         check("rellenar: las marcas siguen tras guardar y abrir", ink > 100, $"tinta={ink}");
+    }
+
+    /// <summary>Herramientas como Acrobat Pro: contraseña, tachado definitivo, OCR, Word y comparar.</summary>
+    private static void RunProTests(string folder, Action<string, bool, string> check)
+    {
+        string P(string name) => Path.Combine(folder, name);
+
+        // Contraseña (AES-256)
+        try
+        {
+            using (var doc = PdfDocument.Open(P("muestra.pdf")))
+                File.WriteAllBytes(P("protegido.pdf"), PdfEncryptor.Encrypt(doc.SaveToBytesWithoutSecurity(), "Prueba123", "Duena456", new PdfPermissions(Copy: false)));
+            bool asks;
+            try
+            {
+                using var noPassword = PdfDocument.Open(P("protegido.pdf"));
+                asks = false;
+            }
+            catch (Exception)
+            {
+                asks = true;
+            }
+            check("contraseña: sin ella no se abre", asks, "");
+            using (var opened = PdfDocument.Open(P("protegido.pdf"), "Prueba123"))
+                check("contraseña: con ella se abre igual", opened.PageCount == 5 && opened.GetPageText(0).Contains("prueba"), $"páginas={opened.PageCount}");
+            using (var asOwner = PdfDocument.Open(P("protegido.pdf"), "Duena456"))
+                check("contraseña: la de propietario también abre", asOwner.PageCount == 5, "");
+            check("contraseña: el texto no se ve dentro del archivo", !System.Text.Encoding.Latin1.GetString(File.ReadAllBytes(P("protegido.pdf"))).Contains("prueba"), "");
+        }
+        catch (Exception ex)
+        {
+            check("contraseña", false, ex.Message);
+        }
+
+        // Tachado definitivo
+        try
+        {
+            string redacted = P("tachado.pdf");
+            using (var doc = PdfDocument.Open(P("muestra.pdf")))
+            {
+                string before = doc.GetPageText(0);
+                var result = doc.Redact(0, new Rect(0.05, 0.05, 0.9, 0.08));
+                check("tachar: borra el texto de la zona", !doc.GetPageText(0).Contains("Pagina 1") && result.Characters > 5,
+                    $"letras={result.Characters} antes='{before.Split('\n')[0].Trim()}'");
+                check("tachar: conserva el texto de fuera", doc.GetPageText(0).Contains("Documento generado"), "");
+                doc.Save(redacted);
+            }
+            using (var reopened = PdfDocument.Open(redacted))
+            {
+                var page = reopened.RenderPage(0, 595, 842)!;
+                check("tachar: tras guardar sigue borrado y tapado", !reopened.GetPageText(0).Contains("Pagina 1") && InkIn(page, 0.1, 0.07, 0.9, 0.11) > 2000,
+                    $"tinta={InkIn(page, 0.1, 0.07, 0.9, 0.11)}");
+            }
+        }
+        catch (Exception ex)
+        {
+            check("tachar", false, ex.Message);
+        }
+
+        // OCR con el motor de Windows sobre un "escaneo" (la página convertida en imagen)
+        try
+        {
+            var engine = OcrService.CreateEngine();
+            if (engine is null) check("OCR (OMITIDA: Windows sin OCR en español)", true, "");
+            else
+            {
+                using (var source = PdfDocument.Open(P("muestra.pdf")))
+                {
+                    var image = source.RenderPageAtDpi(0, 200)!;
+                    var encoder = new PngBitmapEncoder();
+                    encoder.Frames.Add(BitmapFrame.Create(image));
+                    using var file = File.Create(P("escaneo.png"));
+                    encoder.Save(file);
+                }
+                using var scan = PdfDocument.CreateEmpty();
+                scan.InsertImages(new[] { ImageImport.Prepare(P("escaneo.png")) }, 0);
+                check("OCR: el escaneo no tiene texto", scan.GetPageText(0).Trim().Length == 0, "");
+                var size = scan.GetPageSize(0);
+                var picture = scan.RenderPageAtDpi(0, OcrService.DpiFor(size))!;
+                var words = Task.Run(() => OcrService.RecognizeAsync(engine, picture)).GetAwaiter().GetResult();
+                int added = scan.AddInvisibleText(0, words);
+                string text = scan.GetPageText(0);
+                check("OCR: reconoce el texto y se puede buscar", added > 3 && text.Contains("prueba", StringComparison.OrdinalIgnoreCase),
+                    $"palabras={added} texto='{text.Replace('\n', ' ').Trim()[..Math.Min(60, text.Trim().Length)]}'");
+                var look = scan.RenderPage(0, 400, 566)!;
+                scan.Save(P("escaneo_ocr.pdf"));
+                check("OCR: la página se ve igual (texto invisible)", InkIn(look, 0, 0, 1, 1) > 100, "");
+            }
+        }
+        catch (Exception ex)
+        {
+            check("OCR", false, ex.Message);
+        }
+
+        // Word: el .docx propio (sin Word) y, si hay Word, la conversión de Word
+        try
+        {
+            WordExporter.WriteSimpleDocx(new[] { "Hola mundo\nSegunda línea", "Página dos & <símbolos>" }, P("sencillo.docx"));
+            using var zip = System.IO.Compression.ZipFile.OpenRead(P("sencillo.docx"));
+            using var reader = new StreamReader(zip.GetEntry("word/document.xml")!.Open());
+            string xml = reader.ReadToEnd();
+            check("Word: .docx propio válido", xml.Contains("Hola mundo") && xml.Contains("&amp; &lt;símbolos&gt;") && xml.Contains("w:type=\"page\""), "");
+            if (WordExporter.WordInstalled)
+            {
+                using var doc = PdfDocument.Open(P("muestra.pdf"));
+                string how = WordExporter.ExportAsync(P("muestra.pdf"), new[] { doc.GetPageText(0) }, P("muestra.docx"), TimeSpan.FromMinutes(2)).GetAwaiter().GetResult();
+                check("Word: conversión con Microsoft Word", File.Exists(P("muestra.docx")) && new FileInfo(P("muestra.docx")).Length > 2000, $"método={how}");
+            }
+        }
+        catch (Exception ex)
+        {
+            check("Word", false, ex.Message);
+        }
+
+        var diff = TextDiff.Words("uno dos tres cuatro", "uno tres cinco cuatro");
+        check("comparar: detecta lo quitado y lo añadido",
+            diff.Any(d => d.Kind == TextDiff.Kind.Removed && d.Text == "dos") && diff.Any(d => d.Kind == TextDiff.Kind.Added && d.Text == "cinco"), "");
     }
 
     private static int InkIn(BitmapSource bitmap, double x0, double y0, double x1, double y1)

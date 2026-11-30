@@ -4,7 +4,7 @@ Editor de PDF de escritorio para **Windows 10 y 11**: ver, organizar, editar, co
 con certificado digital** (FNMT, DNIe, certificados de empresa). Hecho en C# con WPF (.NET 10) y PDFium,
 el motor PDF de Chrome. *(El nombre es provisional.)*
 
-Versión actual: **0.9.4**
+Versión actual: **0.9.5**
 
 ### ⬇️ [Descargar Pliego (PliegoSetup.exe)](https://github.com/alc-devx/pliego/releases/latest/download/PliegoSetup.exe)
 
@@ -17,7 +17,9 @@ Descarga `PliegoSetup.exe` con el enlace de arriba y ábrelo:
 - Crea el acceso en el menú Inicio (aparece al buscar «Pliego») y, si quieres, en el escritorio.
 - Si el equipo no tiene .NET 10 (Escritorio), lo descarga de Microsoft y lo instala.
 - Añade Pliego a «Abrir con», al clic derecho de los PDF («Abrir con Pliego») y a la vista previa del Explorador.
-- Opción para usarlo como programa predeterminado de los PDF (Windows pide confirmarlo: «Establecer como predeterminado»).
+- Opción para usarlo como programa predeterminado de los PDF. Windows pide confirmarlo y Pliego guía según la versión:
+  en Windows 11 abre su ficha en Configuración («Establecer como predeterminado»); en Windows 10 abre la ventana
+  «¿Cómo quieres abrir los archivos .pdf?», donde basta elegir Pliego y Aceptar.
 - Se desinstala desde *Configuración → Aplicaciones instaladas* (devuelve la vista previa que hubiera antes).
 
 Al no estar firmado con un certificado de editor, Windows SmartScreen puede avisar la primera vez:
@@ -50,6 +52,16 @@ Al no estar firmado con un certificado de editor, Windows SmartScreen puede avis
   alinear, traer al frente / enviar al fondo. Pegar capturas (Ctrl+V).
 - Selección múltiple, flechas para ajustar, deshacer/rehacer (Ctrl+Z / Ctrl+Y), menú de clic derecho.
 
+**Herramientas avanzadas (como Acrobat Pro)** — pestaña Editar
+- **Reconocer texto (OCR)** en PDF escaneados con el motor de Windows (sin internet): el texto se puede buscar,
+  seleccionar y copiar, y la página se ve igual.
+- **Tachar datos de forma definitiva**: lo que hay debajo (letras, imágenes, dibujos, campos) se elimina del
+  archivo, no solo se tapa.
+- **Proteger con contraseña** (AES de 256 bits) y elegir si se permite imprimir, copiar o modificar.
+- **Comparar dos PDF**: lo quitado en rojo tachado y lo añadido en verde, página a página.
+- **Exportar a Word** (.docx): con el Microsoft Word del equipo si lo hay (mantiene tablas e imágenes);
+  si no, con el texto de cada página.
+
 **Comentar y rellenar**
 - Resaltar, subrayar y tachar texto; notas adhesivas; rectángulos, círculos y dibujo a mano, con color.
   Son anotaciones PDF estándar: se ven en cualquier lector.
@@ -80,7 +92,7 @@ Requisitos: Windows 10/11 x64 y el SDK de .NET 10 (`winget install Microsoft.Dot
 
 | Script | Qué hace | Resultado |
 |---|---|---|
-| `build.cmd` | Compila y pasa las ~120 pruebas automáticas | `build.log`, `selftest\report.txt` |
+| `build.cmd` | Compila y pasa las ~160 pruebas automáticas | `build.log`, `selftest\report.txt` |
 | `run.cmd` | Abre la versión compilada | |
 | `make_installer.cmd` | Genera el instalador | `instalador\PliegoSetup.exe`, `installer.log` |
 | `git_nueva_version.cmd` | Guarda la versión en Git (etiqueta) y la sube a GitHub | `git.log`, `git_subir.log` |
@@ -104,6 +116,7 @@ src/Pliego.Setup/      Instalador (.NET Framework 4.8, funciona en cualquier Win
 
 | Versión | Fecha | Novedades |
 |---|---|---|
+| 0.9.5 | 30/11/2026 | Herramientas como Acrobat Pro: OCR, tachado definitivo, contraseña AES-256, comparar documentos y exportar a Word. «Predeterminado» guiado según Windows 10 u 11. Instalador compatible con Windows 10 (TLS 1.2) |
 | 0.9.4 | 30/11/2026 | El instalador actualiza aunque el Explorador esté usando la vista previa o las miniaturas de Pliego (antes fallaba con «pdfium.dll está siendo utilizado por otro proceso») |
 | 0.9.3 | 29/11/2026 | Sello de firma sobrio (como Adobe o Autofirma), las firmas visibles y los formularios se ven en la vista previa y en las miniaturas del Explorador |
 | 0.9.2 | 29/11/2026 | Vista previa del Explorador **nativa** (el Explorador ya no se queda pensando), rellenar como en papel (✓ ✗ ● y fecha), conversión de Office solo en el menú Archivo, versiones publicadas en Releases |
