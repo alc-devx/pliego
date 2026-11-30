@@ -79,8 +79,8 @@ public partial class MainWindow : Window
         SetStatus(signatures > 0
             ? $"Abierto: {path} — tiene {signatures} firma(s) digital(es). Míralas en Firmar → Ver firmas."
             : _documentHasForm
-                ? $"Abierto: {path} — es un formulario: haz clic en los campos azules para rellenarlos (Tab pasa al siguiente)."
-                : $"Abierto: {path}");
+                ? $"Abierto: {path} — es un formulario: haz clic en los campos azules para rellenarlos (el azul solo se ve en pantalla, no se imprime)."
+                : $"Abierto: {path} — para marcar casillas o escribir encima: pestaña Firmar → Rellenar.");
     }
 
     private PdfDocument? TryOpenWithPassword(string path)
