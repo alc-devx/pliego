@@ -526,9 +526,11 @@ public sealed partial class PdfDocument : IDisposable
     {
         lock (Sync)
         {
-            foreach (var font in _systemFonts.Values)
+            foreach (var font in _systemFonts.Values.Concat(_retiredSystemFonts))
                 if (font != IntPtr.Zero) FPDFFont_Close(font);
             _systemFonts.Clear();
+            _retiredSystemFonts.Clear();
+            _systemFontCoverage.Clear();
             if (_form != IntPtr.Zero)
             {
                 FPDFDOC_ExitFormFillEnvironment(_form);

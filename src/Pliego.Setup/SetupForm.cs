@@ -86,18 +86,24 @@ internal sealed class SetupForm : Form
     {
         if (_finished)
         {
+            bool launched = false;
             if (!_uninstall && _default.Checked)
             {
                 try
                 {
-                    Installer.OpenDefaultAppsAsUser();
+                    if (Installer.IsWindows11) Installer.OpenDefaultAppsAsUser();
+                    else
+                    {
+                        Installer.RequestDefaultThroughPliego();
+                        launched = true;
+                    }
                 }
                 catch (Exception)
                 {
                     // se puede hacer desde Pliego: Archivo → Integración con Windows
                 }
             }
-            if (!_uninstall && _launch.Checked)
+            if (!_uninstall && _launch.Checked && !launched)
             {
                 try
                 {
@@ -150,7 +156,9 @@ internal sealed class SetupForm : Form
                 _text.Text = "Pliego está instalado.\n\nLo tienes en el menú Inicio" + (desktop ? " y en el escritorio" : "") +
                              " y en el clic derecho de los PDF («Abrir con Pliego»).\n\n" +
                              (_default.Checked
-                                 ? "Al pulsar Terminar se abrirá la configuración de Windows: pulsa «Establecer como predeterminado» y listo (Windows exige que lo confirmes tú)."
+                                 ? (Installer.IsWindows11
+                                     ? "Al pulsar Terminar se abrirá la configuración de Windows: pulsa «Establecer como predeterminado» y listo (Windows exige que lo confirmes tú)."
+                                     : "Al pulsar Terminar se abrirá Pliego y una ventana de Windows con la lista de programas: elige «Pliego» y pulsa «Aceptar» (Windows exige que lo confirmes tú).")
                                  : "Si más adelante quieres que los PDF se abran siempre con Pliego: Archivo → Integración con Windows.");
                 _progress.Visible = _status.Visible = false;
                 _text.Height = 160;

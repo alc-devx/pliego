@@ -15,12 +15,26 @@ public partial class MainWindow
         DefaultBanner.Visibility = !ShellIntegration.IsDefaultPdfApp() && Settings.Get("aviso-predeterminado") != "no"
             ? Visibility.Visible
             : Visibility.Collapsed;
+        // El instalador (Windows 10) pide que Pliego enseñe la ventana de Windows para elegirlo como predeterminado
+        if (ShellIntegration.TakeInstallerDefaultRequest() && !ShellIntegration.IsDefaultPdfApp())
+        {
+            DefaultBanner.Visibility = Visibility.Collapsed;
+            ContentRendered += AskDefaultFromInstaller;
+        }
         // Al volver de la configuración de Windows se comprueba otra vez si ya es el predeterminado
         Activated += (_, _) =>
         {
             RefreshShellMenu();
             if (ShellIntegration.IsDefaultPdfApp()) DefaultBanner.Visibility = Visibility.Collapsed;
         };
+    }
+
+    private async void AskDefaultFromInstaller(object? sender, EventArgs e)
+    {
+        ContentRendered -= AskDefaultFromInstaller;
+        await Task.Delay(600); // que la ventana termine de dibujarse antes de la de Windows
+        SetStatus("Elige «Pliego» en la ventana de Windows y pulsa «Aceptar» para que los PDF se abran con Pliego.");
+        MakeDefaultPdfApp(explainFirst: false);
     }
 
     /// <summary>Las marcas del menú Integración con Windows reflejan cómo está Windows ahora mismo.</summary>
@@ -60,7 +74,9 @@ public partial class MainWindow
                     ? "Listo. En el Explorador de archivos, activa el panel de vista previa (pestaña Vista → Panel de vista previa, o Alt+P) " +
                       "y selecciona un PDF. Las miniaturas aparecen en las vistas de iconos medianos o grandes.\n\n" +
                       "También se ha activado «Mostrar controladores de vista previa en el panel de vista previa» (Opciones de carpeta → Ver); " +
-                      "sin ella el Explorador solo enseña una miniatura pequeña y borrosa.\n\n" +
+                      "sin ella el Explorador solo enseña una miniatura pequeña y borrosa. Esa opción es de Windows y también enseña " +
+                      "la vista previa de otros archivos (Word, Excel, texto…) con los visores de Windows y Office; si la desactivas aquí, " +
+                      "se deja como estaba.\n\n" +
                       "Si el Explorador estaba abierto, ciérralo y ábrelo de nuevo."
                     : "Vista previa desactivada. El Explorador volverá a usar lo que tuviera antes (por ejemplo, Edge o Acrobat).",
                 "Vista previa en el Explorador", MessageBoxButton.OK, MessageBoxImage.Information);

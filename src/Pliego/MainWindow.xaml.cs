@@ -897,6 +897,10 @@ public partial class MainWindow : Window
     //  Búsqueda
     // =====================================================================
 
+    /// <summary>La casilla «Aa» (distinguir mayúsculas) solo aparece cuando se está buscando algo.</summary>
+    private void SearchBox_TextChanged(object sender, TextChangedEventArgs e) =>
+        MatchCaseBox.Visibility = SearchBox.Text.Length > 0 || MatchCaseBox.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+
     private void SearchBox_KeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key == Key.Enter)

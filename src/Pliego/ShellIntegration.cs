@@ -64,6 +64,7 @@ public static class ShellIntegration
         {
             File.WriteAllText(OptOutFile, "El usuario desactivó la vista previa de PDF de Pliego en el Explorador.");
             UnregisterPreview();
+            RestoreExplorerPreviewHandlers();
         }
     }
 
@@ -147,8 +148,19 @@ public static class ShellIntegration
         if (key.GetValue("ShowPreviewHandlers") is int value && value == 0)
         {
             key.SetValue("ShowPreviewHandlers", 1, RegistryValueKind.DWord);
+            Settings.Set("vista-previa-general-activada-por-pliego", "si"); // para dejarla como estaba al desactivar
             NotifyShell();
         }
+    }
+
+    /// <summary>Si fue Pliego quien activó la vista previa de todos los tipos de archivo, se deja otra vez desactivada.</summary>
+    private static void RestoreExplorerPreviewHandlers()
+    {
+        if (Settings.Get("vista-previa-general-activada-por-pliego") != "si") return;
+        using var key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced");
+        key.SetValue("ShowPreviewHandlers", 0, RegistryValueKind.DWord);
+        Settings.Set("vista-previa-general-activada-por-pliego", "");
+        NotifyShell();
     }
 
     /// <summary>
@@ -322,6 +334,26 @@ public static class ShellIntegration
             if (exe is not null)
                 return string.Equals(Path.GetFileName(exe), "Pliego.exe", StringComparison.OrdinalIgnoreCase);
             return AssocQuery(AssocStrProgId)?.Contains("Pliego", StringComparison.OrdinalIgnoreCase) == true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// ¿Ha pedido el instalador (en Windows 10) que se muestre la elección de programa predeterminado? Se responde
+    /// una sola vez por instalación y usuario: el instalador deja un código y aquí se apunta que ya se atendió.
+    /// </summary>
+    public static bool TakeInstallerDefaultRequest()
+    {
+        try
+        {
+            using var key = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Pliego");
+            if (key?.GetValue("PedirPredeterminado") is not string request || request.Length == 0) return false;
+            if (Settings.Get("predeterminado-pedido") == request) return false;
+            Settings.Set("predeterminado-pedido", request);
+            return true;
         }
         catch (Exception)
         {

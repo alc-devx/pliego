@@ -4,7 +4,7 @@ Editor de PDF de escritorio para **Windows 10 y 11**: ver, organizar, editar, co
 con certificado digital** (FNMT, DNIe, certificados de empresa). Hecho en C# con WPF (.NET 10) y PDFium,
 el motor PDF de Chrome. *(El nombre es provisional.)*
 
-Versión actual: **0.9.6**
+Versión actual: **0.9.7**
 
 ### ⬇️ [Descargar Pliego (PliegoSetup.exe)](https://github.com/alc-devx/pliego/releases/latest/download/PliegoSetup.exe)
 
@@ -94,7 +94,7 @@ Requisitos: Windows 10/11 x64 y el SDK de .NET 10 (`winget install Microsoft.Dot
 
 | Script | Qué hace | Resultado |
 |---|---|---|
-| `build.cmd` | Compila y pasa las ~165 pruebas automáticas | `build.log`, `selftest\report.txt` |
+| `build.cmd` | Compila y pasa las ~170 pruebas automáticas | `build.log`, `selftest\report.txt` |
 | `run.cmd` | Abre la versión compilada | |
 | `make_installer.cmd` | Genera el instalador | `instalador\PliegoSetup.exe`, `installer.log` |
 | `git_nueva_version.cmd` | Guarda la versión en Git (etiqueta) y la sube a GitHub | `git.log`, `git_subir.log` |
@@ -118,6 +118,7 @@ src/Pliego.Setup/      Instalador (.NET Framework 4.8, funciona en cualquier Win
 
 | Versión | Fecha | Novedades |
 |---|---|---|
+| 0.9.7 | 30/11/2026 | Edición de texto más fiable (anchos reales, espacios al copiar, fuente equivalente de Windows, fuente incrustada solo en parte), Windows 10: predeterminado desde el instalador, vista previa general de Windows se restaura al desactivar |
 | 0.9.6 | 30/11/2026 | Aviso de versión nueva y Archivo → Buscar actualizaciones, sugerencia de OCR al abrir un escaneo, permiso de rellenar/comentar al proteger con contraseña, correcciones (Ctrl+F tras el OCR, menús sin documento) |
 | 0.9.5 | 30/11/2026 | Herramientas como Acrobat Pro: OCR, tachado definitivo, contraseña AES-256, comparar documentos y exportar a Word. «Predeterminado» guiado según Windows 10 u 11. Instalador compatible con Windows 10 (TLS 1.2) |
 | 0.9.4 | 30/11/2026 | El instalador actualiza aunque el Explorador esté usando la vista previa o las miniaturas de Pliego (antes fallaba con «pdfium.dll está siendo utilizado por otro proceso») |

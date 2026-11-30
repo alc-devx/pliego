@@ -487,18 +487,35 @@ public sealed partial class PdfDocument
     }
 
     // Fuentes del sistema ya incrustadas en este documento (se reutilizan para no duplicarlas)
+    // Se incrusta solo un trozo de la fuente (las letras habituales y las del texto); si luego hace falta una
+    // letra que no estaba, se incrusta otro trozo más grande.
     private readonly Dictionary<string, IntPtr> _systemFonts = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, HashSet<char>> _systemFontCoverage = new(StringComparer.OrdinalIgnoreCase);
 
-    private IntPtr GetSystemFont(string family, bool bold, bool italic)
+    private IntPtr GetSystemFont(string family, bool bold, bool italic, string text)
     {
         string key = $"{family}|{bold}|{italic}";
-        if (_systemFonts.TryGetValue(key, out var cached)) return cached;
+        bool covered = _systemFontCoverage.TryGetValue(key, out var coverage) &&
+                       text.All(c => c is '\n' or '\r' || coverage.Contains(c));
+        if (_systemFonts.TryGetValue(key, out var cached) && (cached == IntPtr.Zero || covered)) return cached;
         IntPtr handle = IntPtr.Zero;
         byte[]? data = FontResolver.LoadFontFile(family, bold, italic);
-        if (data is not null) handle = FPDFText_LoadFont(_doc, data, (uint)data.Length, FPDF_FONT_TRUETYPE, 1);
+        if (data is not null)
+        {
+            var wanted = new HashSet<char>(FontSubsetter.CommonLatin());
+            if (coverage is not null) wanted.UnionWith(coverage);
+            wanted.UnionWith(text.Where(c => c is not ('\n' or '\r')));
+            byte[] subset = FontSubsetter.Subset(data, wanted);
+            handle = FPDFText_LoadFont(_doc, subset, (uint)subset.Length, FPDF_FONT_TRUETYPE, 1);
+            _systemFontCoverage[key] = wanted;
+        }
+        // La fuente anterior puede seguir usada por otros textos: no se cierra hasta cerrar el documento
+        if (cached != IntPtr.Zero && handle != IntPtr.Zero) _retiredSystemFonts.Add(cached);
         _systemFonts[key] = handle;
         return handle;
     }
+
+    private readonly List<IntPtr> _retiredSystemFonts = new();
 
     /// <summary>
     /// Elige la fuente para escribir: 1) la original del PDF si ya contiene todas las letras;
@@ -523,7 +540,7 @@ public sealed partial class PdfDocument
             family = FontResolver.FindInstalledFamily(name);
         if (family is not null)
         {
-            IntPtr system = GetSystemFont(family, layout.Bold, layout.Italic);
+            IntPtr system = GetSystemFont(family, layout.Bold, layout.Italic, layout.Text);
             if (system != IntPtr.Zero) return (system, false, family + " (fuente de Windows incrustada)");
         }
 
@@ -549,6 +566,8 @@ public sealed partial class PdfDocument
         {
             var measure = MeasureWith(font, layout.FontSize);
             double space = SpaceWidth(layout, measure);
+            bool usesOriginal = description.StartsWith("la fuente original", StringComparison.Ordinal);
+            bool fontHasSpace = !usesOriginal || layout.OriginalChars?.Contains(' ') == true;
             var ux = layout.Ux;
             var uy = layout.Uy;
             double y = 0;
@@ -572,10 +591,13 @@ public sealed partial class PdfDocument
                         if (justified >= space * 0.5 && justified <= space * 4) gap = justified;
                     }
                     x = Math.Max(0, x);
-                    // Cada palabra es un objeto: no depende de que la fuente tenga el carácter espacio
+                    // Cada palabra es un objeto (no depende de que la fuente tenga el espacio ni del ancho de este).
+                    // Si la fuente tiene el espacio, se escribe detrás de cada palabra: así, al copiar o buscar, las
+                    // palabras salen separadas en cualquier lector (si no, cada programa adivina por la distancia).
                     for (int i = 0; i < line.Words.Count; i++)
                     {
-                        Place(line.Words[i], x, y);
+                        bool last = i == line.Words.Count - 1;
+                        Place(fontHasSpace && !last ? line.Words[i] + " " : line.Words[i], x, y);
                         x += widths[i] + gap;
                     }
                 }
@@ -648,6 +670,21 @@ public sealed partial class PdfDocument
         return s =>
         {
             if (cache.TryGetValue(s, out double w)) return w;
+            // Lo que avanza el texto al escribirse (suma de los anchos de cada letra, como hace el PDF). El rectángulo
+            // de la tinta no sirve: no incluye los márgenes de las letras y con algunas fuentes ignora las acentuadas,
+            // y las palabras quedaban pegadas o montadas.
+            double advance = 0;
+            bool ok = s.Length > 0;
+            foreach (char c in s)
+            {
+                if (FPDFFont_GetGlyphWidth(font, c, size, out float glyphWidth) == 0 || glyphWidth < 0) { ok = false; break; }
+                advance += glyphWidth;
+            }
+            if (ok && advance > 0)
+            {
+                cache[s] = advance;
+                return advance;
+            }
             IntPtr obj = FPDFPageObj_CreateTextObj(_doc, font, size);
             try
             {

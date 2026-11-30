@@ -182,6 +182,8 @@ internal static class PdfiumNative
     public static extern IntPtr FPDFText_LoadStandardFont(IntPtr document, [MarshalAs(UnmanagedType.LPStr)] string font);
 
     [DllImport(Dll)] public static extern void FPDFFont_Close(IntPtr font);
+    /// <summary>Avance (ancho real al escribir) de un carácter Unicode con esa fuente y tamaño.</summary>
+    [DllImport(Dll)] public static extern int FPDFFont_GetGlyphWidth(IntPtr font, uint glyph, float fontSize, out float width);
 
     public const int FPDF_FONT_TRUETYPE = 2;
 

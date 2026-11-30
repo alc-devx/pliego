@@ -19,7 +19,7 @@
     <AssemblyName>Pliego</AssemblyName>
     <RootNamespace>Pliego</RootNamespace>
     <Product>Pliego</Product>
-    <Version>0.9.6</Version>
+    <Version>0.9.7</Version>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>pliego.ico</ApplicationIcon>
   </PropertyGroup>

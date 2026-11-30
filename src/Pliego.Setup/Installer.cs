@@ -314,6 +314,21 @@ internal static class Installer
         Process.Start(new ProcessStartInfo("explorer.exe", "\"ms-settings:defaultapps?registeredAppMachine=Pliego\"") { UseShellExecute = false });
     }
 
+    /// <summary>Windows 11 empieza en la compilación 22000.</summary>
+    public static bool IsWindows11 => Environment.OSVersion.Version.Build >= 22000;
+
+    /// <summary>
+    /// Windows 10: su Configuración no sabe ir directa a Pliego (abre la lista general y hay que buscar «.pdf»).
+    /// En su lugar se deja apuntado que hay que pedirlo y se abre Pliego (como el usuario, sin administrador):
+    /// al arrancar enseña la ventana de Windows «¿Cómo quieres abrir los archivos .pdf?» con Pliego en la lista.
+    /// </summary>
+    public static void RequestDefaultThroughPliego()
+    {
+        using (var store = Registry.LocalMachine.CreateSubKey(@"SOFTWARE\Pliego"))
+            store.SetValue("PedirPredeterminado", Guid.NewGuid().ToString("N"));
+        LaunchAsUser();
+    }
+
     private static void InstallRuntime(Action<int, string> progress, CancellationToken cancel)
     {
         // Si junto al instalador está el instalador oficial de .NET (sin internet), se usa ese

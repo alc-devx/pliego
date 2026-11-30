@@ -17,3 +17,5 @@ releases.log
 tarea.cmd
 publicar_095.cmd
 publicar_096.cmd
+!src/Pliego/Diagnostics/Muestras/*.pdf
+publicar_097.cmd

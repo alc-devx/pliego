@@ -34,7 +34,19 @@ public static class FontResolver
         ["TimesRoman"] = "Times New Roman",
         ["Courier"] = "Courier New",
         ["Symbol"] = "Symbol",
-        ["ZapfDingbats"] = "Wingdings"
+        ["ZapfDingbats"] = "Wingdings",
+        // Fuentes libres con las mismas medidas que las de Office (PDF hechos con LibreOffice, Google Docs…)
+        ["Carlito"] = "Calibri",
+        ["Caladea"] = "Cambria",
+        ["LiberationSans"] = "Arial",
+        ["Liberation Sans"] = "Arial",
+        ["Arimo"] = "Arial",
+        ["LiberationSerif"] = "Times New Roman",
+        ["Liberation Serif"] = "Times New Roman",
+        ["Tinos"] = "Times New Roman",
+        ["LiberationMono"] = "Courier New",
+        ["Liberation Mono"] = "Courier New",
+        ["Cousine"] = "Courier New"
     };
 
     /// <summary>Familias comunes que se ofrecen en el editor (solo las instaladas).</summary>

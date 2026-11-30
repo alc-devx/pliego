@@ -59,7 +59,9 @@ $lista = @(
        Texto = "El instalador actualiza aunque el Explorador esté usando la vista previa o las miniaturas de Pliego." },
     @{ Tag = "v0.9.5"; Carpeta = "v0.9.5_2026-11-30_2014"; Titulo = "Pliego 0.9.5";
        Texto = "Herramientas como Acrobat Pro: OCR, tachado definitivo, contraseña AES-256, comparar y exportar a Word. Predeterminado guiado en Windows 10 y 11." },
-    @{ Tag = "v0.9.6"; Carpeta = "v0.9.6_2026-11-30_2235"; Titulo = "Pliego 0.9.6"; Texto = "" }
+    @{ Tag = "v0.9.6"; Carpeta = "v0.9.6_2026-11-30_2235"; Titulo = "Pliego 0.9.6";
+       Texto = "Aviso de versión nueva, sugerencia de OCR al abrir escaneos, permiso de rellenar/comentar al proteger y correcciones." },
+    @{ Tag = "v0.9.7"; Carpeta = "v0.9.7_2026-11-30_2255"; Titulo = "Pliego 0.9.7"; Texto = "" }
 )
 
 $ok = $true

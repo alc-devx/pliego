@@ -635,13 +635,13 @@
                         <StackPanel Orientation="Horizontal">
                             <TextBlock Style="{StaticResource Glyph}" Text="&#xE721;" Foreground="#6B7785" />
                             <TextBox x:Name="SearchBox" Width="190" BorderThickness="0" VerticalContentAlignment="Center" Margin="4,0,0,0"
-                                     KeyDown="SearchBox_KeyDown" AutomationProperties.Name="Buscar en el documento" ToolTip="Buscar texto (Ctrl+F, Intro / F3 para el siguiente)" />
+                                     KeyDown="SearchBox_KeyDown" TextChanged="SearchBox_TextChanged" AutomationProperties.Name="Buscar en el documento" ToolTip="Buscar texto (Ctrl+F, Intro / F3 para el siguiente)" />
                         </StackPanel>
                     </Border>
                     <Button Style="{StaticResource Quick}" Tag="&#xE76B;" AutomationProperties.Name="Resultado anterior" Click="SearchPrev_Click" ToolTip="Resultado anterior (Mayús+F3)" />
                     <Button Style="{StaticResource Quick}" Tag="&#xE76C;" AutomationProperties.Name="Resultado siguiente" Click="SearchNext_Click" ToolTip="Resultado siguiente (F3)" />
-                    <CheckBox x:Name="MatchCaseBox" Content="Aa" Foreground="White" VerticalAlignment="Center" Margin="4,0"
-                              ToolTip="Distinguir mayúsculas y minúsculas" />
+                    <CheckBox x:Name="MatchCaseBox" Content="Aa" Foreground="White" VerticalAlignment="Center" Margin="4,0" Visibility="Collapsed"
+                              ToolTip="Distinguir mayúsculas y minúsculas: si lo marcas, buscar «Pliego» no encuentra «pliego»" />
                     <TextBlock x:Name="SearchInfo" VerticalAlignment="Center" Margin="6,0" MinWidth="60" Foreground="#DCE6F2" />
                     </StackPanel>
                 </StackPanel>

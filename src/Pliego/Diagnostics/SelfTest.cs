@@ -154,6 +154,7 @@ internal static class SelfTest
             RunCommentAndTableTests(outputFolder, (n, ok, d) => Check(n, ok, d));
             RunMarkTests(outputFolder, (n, ok, d) => Check(n, ok, d));
             RunProTests(outputFolder, (n, ok, d) => Check(n, ok, d));
+            RunRealDocumentTests(outputFolder, (n, ok, d) => Check(n, ok, d), text => report.AppendLine("INFO  " + text));
             RunInputParsingTests((n, ok, d) => Check(n, ok, d));
             RunOfficeTest(outputFolder, (n, ok, d) => Check(n, ok, d), text => report.AppendLine("INFO  " + text));
             try
@@ -1068,6 +1069,97 @@ internal static class SelfTest
         var diff = TextDiff.Words("uno dos tres cuatro", "uno tres cinco cuatro");
         check("comparar: detecta lo quitado y lo añadido",
             diff.Any(d => d.Kind == TextDiff.Kind.Removed && d.Text == "dos") && diff.Any(d => d.Kind == TextDiff.Kind.Added && d.Text == "cinco"), "");
+    }
+
+    /// <summary>
+    /// Un PDF real exportado desde un procesador de textos (fuentes TrueType incrustadas «a trozos», tabla, negritas):
+    /// es el caso difícil al editar. Se edita una cifra, un párrafo con letras que no estaban en la fuente, se guarda,
+    /// se vuelve a abrir y se firma (el original y el editado).
+    /// </summary>
+    private static void RunRealDocumentTests(string folder, Action<string, bool, string> check, Action<string> info)
+    {
+        string source = Path.GetFullPath(Path.Combine(folder, "..", "src", "Pliego", "Diagnostics", "Muestras", "factura_word.pdf"));
+        if (!File.Exists(source))
+        {
+            info("PDF real de muestra no encontrado: " + source);
+            return;
+        }
+        string P(string name) => Path.Combine(folder, name);
+        File.Copy(source, P("factura_word.pdf"), true);
+        try
+        {
+            using (var doc = PdfDocument.Open(P("factura_word.pdf")))
+            {
+                var blocks = doc.GetTextBlocks(0);
+                check("PDF real: detecta los bloques de texto", blocks.Count >= 6, $"bloques={blocks.Count}");
+
+                // Cambiar una cifra: solo se toca ese trozo y conserva la fuente incrustada
+                var total = blocks.FirstOrDefault(b => b.Text.Contains("1.250,00"));
+                bool inPlace = total is not null && doc.TryEditInPlace(0, total, total.Text.Replace("1.250,00", "1.375,50"));
+                var totalNow = doc.GetTextBlocks(0).FirstOrDefault(b => b.Text.Contains("1.375,50"));
+                check("PDF real: cambiar el importe conservando la fuente",
+                    inPlace && totalNow is not null && totalNow.OriginalFontName == total!.OriginalFontName &&
+                    doc.Search("1.250,00", true, CancellationToken.None).Count == 0,
+                    $"enSitio={inPlace} fuente={total?.OriginalFontName} -> {totalNow?.OriginalFontName}");
+
+                // Reescribir un párrafo con letras que la fuente incrustada no tiene (Ñ, ¿, ü)
+                var notes = doc.GetTextBlocks(0).FirstOrDefault(b => b.Text.Contains("Observaciones"));
+                if (notes is not null)
+                {
+                    var layout = new TextLayout("Observaciones: ¿Pingüino? Ñandú. El soporte remoto es de lunes a sábado (ref. #12 & $30).",
+                        notes.Origin, notes.Width, notes.FontSize, notes.LineSpacing, notes.Family, notes.Bold, notes.Italic,
+                        notes.Color, notes.Align, notes.Ux, notes.Uy, SystemFamily: notes.InstalledFamily, KeepOriginalFont: true,
+                        OriginalObjectIndex: notes.MainObjectIndex, OriginalChars: notes.OriginalChars, OriginalFontName: notes.OriginalFontName);
+                    string used = doc.ReplaceTextBlock(0, notes.ObjectIndices, layout);
+                    string pageText = doc.GetPageText(0).Replace("\r", " ").Replace("\n", " ");
+                    int at = pageText.IndexOf("Observaciones", StringComparison.Ordinal);
+                    string line = at >= 0 ? pageText.Substring(at, Math.Min(80, pageText.Length - at)) : "";
+                    check("PDF real: párrafo con letras nuevas", doc.Search("¿Pingüino? Ñandú. El soporte remoto es de lunes a sábado", true, CancellationToken.None).Count == 1 &&
+                                                                 doc.Search("de 9 a 18 horas", true, CancellationToken.None).Count == 0,
+                        $"fuente usada='{used}' texto='{line}'");
+                    if (FontResolver.IsInstalled("Calibri"))
+                        check("PDF real: letras nuevas con la fuente equivalente de Windows", used.Contains("Calibri"), $"fuente usada='{used}'");
+                }
+                else check("PDF real: párrafo con letras nuevas", false, "no se encontró el párrafo");
+                doc.Save(P("factura_editada.pdf"));
+            }
+
+            using (var again = PdfDocument.Open(P("factura_editada.pdf")))
+            {
+                string text = again.GetPageText(0);
+                var look = again.RenderPage(0, 595, 842)!;
+                long size = new FileInfo(P("factura_editada.pdf")).Length, originalSize = new FileInfo(P("factura_word.pdf")).Length;
+                check("PDF real: la fuente se incrusta solo en parte (el archivo no se dispara)", size < originalSize + 150_000,
+                    $"original={originalSize / 1024} KB editado={size / 1024} KB");
+                check("PDF real: guardado y vuelto a abrir",
+                    text.Contains("1.375,50") && text.Contains("Ñandú") && text.Contains("Talleres Ejemplo") && text.Contains("Mantenimiento") &&
+                    InkIn(look, 0, 0, 1, 1) > 2000, $"tinta={InkIn(look, 0, 0, 1, 1)}");
+            }
+
+            // Firmar el original (tal cual sale del procesador de textos) y el editado
+            using var rsa = RSA.Create(2048);
+            using var temp = new CertificateRequest("CN=Prueba Pliego, O=Pruebas", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)
+                .CreateSelfSigned(DateTimeOffset.Now.AddDays(-1), DateTimeOffset.Now.AddYears(1));
+            using var cert = X509CertificateLoader.LoadPkcs12(temp.Export(X509ContentType.Pfx, "x"), "x",
+                X509KeyStorageFlags.Exportable | X509KeyStorageFlags.EphemeralKeySet);
+            foreach (var (input, output) in new[] { ("factura_word.pdf", "factura_word_firmada.pdf"), ("factura_editada.pdf", "factura_editada_firmada.pdf") })
+            {
+                byte[] signed = PdfSigner.Sign(File.ReadAllBytes(P(input)), cert, new SignatureRequest
+                {
+                    PageIndex = 0, Rectangle = new double[] { 320, 60, 540, 120 }, Reason = "Conforme", Location = "Málaga"
+                });
+                File.WriteAllBytes(P(output), signed);
+                var checks = PdfSigner.Verify(signed);
+                using var signedDoc = PdfDocument.Open(P(output));
+                check($"PDF real: firmar {input}", checks.Count == 1 && checks[0].IntegrityOk && checks[0].CoversWholeDocument &&
+                                                   signedDoc.SignatureCount == 1 && signedDoc.GetPageText(0).Contains("Talleres Ejemplo"),
+                    Describe(checks));
+            }
+        }
+        catch (Exception ex)
+        {
+            check("PDF real", false, ex.GetType().Name + ": " + ex.Message);
+        }
     }
 
     private static int InkIn(BitmapSource bitmap, double x0, double y0, double x1, double y1)
