@@ -1058,6 +1058,13 @@ internal static class SelfTest
             check("Word", false, ex.Message);
         }
 
+        var current = new Version(0, 9, 5);
+        check("versión nueva: compara bien las versiones",
+            UpdateChecker.IsNewer(UpdateChecker.ParseTag("v0.9.6"), current) && UpdateChecker.IsNewer(UpdateChecker.ParseTag("v1.0"), current) &&
+            !UpdateChecker.IsNewer(UpdateChecker.ParseTag("v0.9.5"), current) && !UpdateChecker.IsNewer(UpdateChecker.ParseTag("v0.9.4"), current) &&
+            !UpdateChecker.IsNewer(UpdateChecker.ParseTag("cualquier cosa"), current) && UpdateChecker.ParseTag("v0.10.0-beta") == new Version(0, 10, 0),
+            $"actual={UpdateChecker.Current}");
+
         var diff = TextDiff.Words("uno dos tres cuatro", "uno tres cinco cuatro");
         check("comparar: detecta lo quitado y lo añadido",
             diff.Any(d => d.Kind == TextDiff.Kind.Removed && d.Text == "dos") && diff.Any(d => d.Kind == TextDiff.Kind.Added && d.Text == "cinco"), "");

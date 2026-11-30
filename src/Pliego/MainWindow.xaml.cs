@@ -52,6 +52,7 @@ public partial class MainWindow : Window
         BindPages();
         UpdateUiState();
         InitShellIntegration();
+        CheckUpdatesOnStartup();
         InitTextFormatRibbon();
         InitZoomBoxes();
 
@@ -80,7 +81,23 @@ public partial class MainWindow : Window
             ? $"Abierto: {path} — tiene {signatures} firma(s) digital(es). Míralas en Firmar → Ver firmas."
             : _documentHasForm
                 ? $"Abierto: {path} — es un formulario: haz clic en los campos azules para rellenarlos (el azul solo se ve en pantalla, no se imprime)."
-                : $"Abierto: {path} — para marcar casillas o escribir encima: pestaña Firmar → Rellenar.");
+                : LooksScanned(doc)
+                    ? $"Abierto: {path} — parece escaneado (no tiene texto): Editar → Reconocer texto para poder buscar y copiar."
+                    : $"Abierto: {path} — para marcar casillas o escribir encima: pestaña Firmar → Rellenar.");
+    }
+
+    /// <summary>Las primeras páginas no tienen texto (son imágenes): un escaneo o una foto.</summary>
+    private static bool LooksScanned(PdfDocument doc)
+    {
+        try
+        {
+            int pages = Math.Min(3, doc.PageCount);
+            return pages > 0 && Enumerable.Range(0, pages).All(i => doc.GetPageText(i).Trim().Length < 20);
+        }
+        catch (Exception)
+        {
+            return false;
+        }
     }
 
     private PdfDocument? TryOpenWithPassword(string path)
@@ -1212,7 +1229,7 @@ public partial class MainWindow : Window
         QuickSave.IsEnabled = hasDoc;
         ViewToolBar.IsEnabled = hasDoc;
         PageToolBar.IsEnabled = hasDoc;
-        SearchToolBar.IsEnabled = hasDoc;
+        SearchControls.IsEnabled = hasDoc; // el aviso de versión nueva sigue activo sin documento
         MenuSave.IsEnabled = hasDoc;
         MenuSaveAs.IsEnabled = hasDoc;
         MenuClose.IsEnabled = hasDoc;
@@ -1228,6 +1245,9 @@ public partial class MainWindow : Window
         BtnPrint.IsEnabled = hasDoc;
         MenuPrint.IsEnabled = hasDoc;
         MenuExportImages.IsEnabled = hasDoc;
+        MenuExportWord.IsEnabled = hasDoc;
+        MenuProtect.IsEnabled = hasDoc;
+        MenuCompare.IsEnabled = hasDoc;
         UpdateTitle();
         UpdatePageInfo();
     }

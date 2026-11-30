@@ -588,6 +588,10 @@
                             <MenuItem x:Name="MenuPreview" Header="Vista previa y miniaturas de PDF en el Explorador" IsCheckable="True" Click="ExplorerPreview_Click" />
                             <MenuItem x:Name="MenuDefault" Header="Abrir los PDF con Pliego (predeterminado)…" Click="DefaultApp_Click" />
                         </MenuItem>
+                        <MenuItem Header="Buscar actualizaciones…" Click="CheckUpdates_Click" Foreground="Black">
+                            <MenuItem.Icon><TextBlock Style="{StaticResource MenuGlyph}" Text="&#xE895;" Foreground="#2E7D32" /></MenuItem.Icon>
+                        </MenuItem>
+                        <MenuItem x:Name="MenuUpdateNotify" Header="Avisar cuando haya una versión nueva" IsCheckable="True" Click="UpdateNotify_Click" Foreground="Black" />
                         <MenuItem Header="Atajos de teclado" Click="Shortcuts_Click" Foreground="Black">
                             <MenuItem.Icon><TextBlock Style="{StaticResource MenuGlyph}" Text="&#xE765;" Foreground="#666" /></MenuItem.Icon>
                         </MenuItem>
@@ -608,6 +612,25 @@
             <!-- Búsqueda (derecha de la barra azul) -->
             <Border x:Name="SearchToolBar" VerticalAlignment="Top" HorizontalAlignment="Right" Height="40" Margin="0,0,10,0">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="UpdateButton" Visibility="Collapsed" Click="Update_Click" Margin="0,0,12,0" Cursor="Hand"
+                            AutomationProperties.Name="Hay una versión nueva de Pliego" Content="Nueva versión">
+                        <Button.Template>
+                            <ControlTemplate TargetType="Button">
+                                <Border x:Name="Pill" Background="#2E7D32" CornerRadius="12" Padding="12,3">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Style="{StaticResource Glyph}" Text="&#xE896;" Foreground="White" FontSize="12" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                        <ContentPresenter VerticalAlignment="Center" TextElement.Foreground="White" TextElement.FontWeight="SemiBold" />
+                                    </StackPanel>
+                                </Border>
+                                <ControlTemplate.Triggers>
+                                    <Trigger Property="IsMouseOver" Value="True">
+                                        <Setter TargetName="Pill" Property="Background" Value="#388E3C" />
+                                    </Trigger>
+                                </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                        </Button.Template>
+                    </Button>
+                    <StackPanel x:Name="SearchControls" Orientation="Horizontal">
                     <Border Background="White" CornerRadius="4" Padding="6,0,2,0" Height="26">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock Style="{StaticResource Glyph}" Text="&#xE721;" Foreground="#6B7785" />
@@ -620,6 +643,7 @@
                     <CheckBox x:Name="MatchCaseBox" Content="Aa" Foreground="White" VerticalAlignment="Center" Margin="4,0"
                               ToolTip="Distinguir mayúsculas y minúsculas" />
                     <TextBlock x:Name="SearchInfo" VerticalAlignment="Center" Margin="6,0" MinWidth="60" Foreground="#DCE6F2" />
+                    </StackPanel>
                 </StackPanel>
             </Border>
         </Grid>

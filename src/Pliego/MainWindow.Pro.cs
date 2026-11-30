@@ -84,6 +84,7 @@ public partial class MainWindow
         finally
         {
             IsEnabled = true;
+            Viewer.Focus(); // al desactivar la ventana se pierde el foco del teclado (Ctrl+F, atajos…)
         }
     }
 
@@ -146,6 +147,7 @@ public partial class MainWindow
         finally
         {
             IsEnabled = true;
+            Viewer.Focus(); // al desactivar la ventana se pierde el foco del teclado (Ctrl+F, atajos…)
             try { File.Delete(temp); } catch (Exception) { /* no importa */ }
         }
     }
@@ -185,6 +187,7 @@ internal static class PasswordDialog
         var print = new CheckBox { Content = "Permitir imprimir", IsChecked = true, Margin = new Thickness(0, 2, 0, 2) };
         var copy = new CheckBox { Content = "Permitir copiar el texto", IsChecked = true, Margin = new Thickness(0, 2, 0, 2) };
         var edit = new CheckBox { Content = "Permitir modificar el documento", IsChecked = false, Margin = new Thickness(0, 2, 0, 2) };
+        var fill = new CheckBox { Content = "Permitir rellenar formularios y añadir comentarios", IsChecked = true, Margin = new Thickness(0, 2, 0, 2) };
         var error = new TextBlock { Foreground = Brushes.Firebrick, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) };
         var ok = new Button { Content = "Proteger", Width = 100, IsDefault = true, Margin = new Thickness(0, 0, 8, 0) };
         var cancel = new Button { Content = "Cancelar", Width = 100, IsCancel = true };
@@ -198,6 +201,7 @@ internal static class PasswordDialog
         panel.Children.Add(print);
         panel.Children.Add(copy);
         panel.Children.Add(edit);
+        panel.Children.Add(fill);
         panel.Children.Add(new TextBlock
         {
             Text = "Cifrado AES de 256 bits. Si olvidas la contraseña no hay forma de recuperar el contenido. Se guarda como copia: el original no cambia.",
@@ -223,7 +227,8 @@ internal static class PasswordDialog
         window.Loaded += (_, _) => open1.Focus();
         if (window.ShowDialog() != true) return null;
         return (open1.Password, ownerBox.Password.Length > 0 ? ownerBox.Password : null,
-            new PdfPermissions(Print: print.IsChecked == true, Copy: copy.IsChecked == true, Edit: edit.IsChecked == true));
+            new PdfPermissions(Print: print.IsChecked == true, Copy: copy.IsChecked == true, Edit: edit.IsChecked == true,
+                Comment: fill.IsChecked == true, FillForms: fill.IsChecked == true));
     }
 }
 
