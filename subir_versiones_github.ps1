@@ -63,7 +63,9 @@ $lista = @(
        Texto = "Aviso de versión nueva, sugerencia de OCR al abrir escaneos, permiso de rellenar/comentar al proteger y correcciones." },
     @{ Tag = "v0.9.7"; Carpeta = "v0.9.7_2026-11-30_2255"; Titulo = "Pliego 0.9.7";
        Texto = "Edición de texto más fiable, predeterminado desde el instalador en Windows 10 y vista previa general restaurable." },
-    @{ Tag = "v0.9.8"; Carpeta = "v0.9.8_2026-12-01_0045"; Titulo = "Pliego 0.9.8"; Texto = "" }
+    @{ Tag = "v0.9.8"; Carpeta = "v0.9.8_2026-12-01_0045"; Titulo = "Pliego 0.9.8";
+       Texto = "Actualización automática desde Pliego, con vuelta a la versión anterior si la instalación falla." },
+    @{ Tag = "v0.9.9"; Carpeta = "v0.9.9_2026-12-02_0020"; Titulo = "Pliego 0.9.9"; Texto = "" }
 )
 
 $ok = $true

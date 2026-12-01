@@ -337,7 +337,7 @@ public partial class MainWindow
         if (_doc is null) return null;
         if (HandwritingStore.Exists)
         {
-            var answer = MessageBox.Show(this, "¿Usar la firma que ya tienes guardada?\n\nSí: usarla.\nNo: dibujar una nueva.",
+            var answer = MessageBox.Show(this, "¿Usar la firma que ya tienes guardada?\n\nSí: usarla.\nNo: crear una nueva (dibujarla, escribir tu nombre o usar una foto de tu firma).",
                 "Firma manuscrita", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
             if (answer == MessageBoxResult.Cancel) return null;
             if (answer == MessageBoxResult.No && !HandwritingDialog.Ask(this)) return null;
@@ -444,7 +444,8 @@ public partial class MainWindow
                 Handwriting = handwriting,
                 Time = DateTimeOffset.Now,
                 TimestampUrl = options.TimestampUrl,
-                ShowTaxId = options.ShowTaxId
+                ShowTaxId = options.ShowTaxId,
+                Style = options.Style
             };
 
             // Sin cambios: se firma el archivo original tal cual (conserva firmas anteriores).

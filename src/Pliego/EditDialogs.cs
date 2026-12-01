@@ -84,41 +84,125 @@ public static class HandwritingStore
 
 public sealed class HandwritingDialog : SmallDialog
 {
+    private static readonly Color InkBlue = Color.FromRgb(25, 40, 110);
+
+    private readonly TabControl _tabs = new() { Width = 560 };
     private readonly InkCanvas _ink = new()
     {
         Width = 520,
-        Height = 200,
+        Height = 190,
         Background = Brushes.White,
         DefaultDrawingAttributes = new DrawingAttributes
         {
-            Color = Color.FromRgb(25, 40, 110),
+            Color = InkBlue,
             Width = 2.6,
             Height = 2.6,
             FitToCurve = true
         }
     };
 
+    // Escribir el nombre con una letra de tipo manuscrito (como «Escribir» en Acrobat)
+    private readonly TextBox _typedName = new() { Padding = new Thickness(4), FontSize = 14, Margin = new Thickness(0, 4, 0, 8) };
+    private readonly StackPanel _styles = new();
+    private string? _typedFont;
+
+    // Imagen de una firma en papel (escaneada o foto con el móvil): se quita el fondo blanco
+    private readonly Image _imagePreview = new() { Height = 120, MaxWidth = 500, Stretch = Stretch.Uniform, Margin = new Thickness(0, 8, 0, 0) };
+    private BitmapSource? _cleanImage;
+
+    /// <summary>Letras manuscritas que traen Windows u Office (solo se ofrecen las instaladas).</summary>
+    private static readonly string[] ScriptFonts = { "Segoe Script", "Ink Free", "Lucida Handwriting", "Segoe Print", "Brush Script MT", "Mistral" };
+
     private HandwritingDialog() : base("Firma manuscrita")
     {
-        Body.Children.Add(Label("Dibuja tu firma con el ratón, el dedo o un lápiz. Se guardará en este equipo para reutilizarla.", 0));
-        Body.Children.Add(new Border { BorderBrush = Brushes.Gray, BorderThickness = new Thickness(1), Child = _ink });
+        Body.Children.Add(Label("Se guarda en este equipo para ponerla en documentos o en el sello de la firma con certificado. " +
+                                "Ojo: una firma dibujada o escrita no tiene validez legal por sí sola; la que vale ante la Administración es la firma con certificado.", 0));
+        Body.Children[^1].SetValue(TextBlock.TextWrappingProperty, TextWrapping.Wrap);
+        Body.Children[^1].SetValue(MaxWidthProperty, 560.0);
 
-        var clear = AddButton("Borrar");
+        // Dibujar
+        var drawPanel = new StackPanel { Margin = new Thickness(8) };
+        drawPanel.Children.Add(new TextBlock { Text = "Dibuja tu firma con el ratón, el dedo o un lápiz:", Margin = new Thickness(0, 0, 0, 4) });
+        drawPanel.Children.Add(new Border { BorderBrush = Brushes.Gray, BorderThickness = new Thickness(1), Child = _ink });
+        var clear = new Button { Content = "Borrar", Padding = new Thickness(10, 2, 10, 2), Margin = new Thickness(0, 6, 0, 0), HorizontalAlignment = HorizontalAlignment.Left };
         clear.Click += (_, _) => _ink.Strokes.Clear();
-        var load = AddButton("Cargar imagen…");
+        drawPanel.Children.Add(clear);
+        _tabs.Items.Add(new TabItem { Header = "Dibujar", Content = drawPanel });
+
+        // Escribir
+        var typePanel = new StackPanel { Margin = new Thickness(8) };
+        typePanel.Children.Add(new TextBlock { Text = "Escribe tu nombre y elige un estilo:" });
+        typePanel.Children.Add(_typedName);
+        typePanel.Children.Add(_styles);
+        _typedName.TextChanged += (_, _) => FillStyles();
+        _tabs.Items.Add(new TabItem { Header = "Escribir", Content = typePanel });
+
+        // Imagen
+        var imagePanel = new StackPanel { Margin = new Thickness(8) };
+        imagePanel.Children.Add(new TextBlock
+        {
+            Text = "Firma en un papel blanco con bolígrafo oscuro y escanéala o hazle una foto con el móvil. " +
+                   "Pliego quita el fondo y recorta los bordes.",
+            TextWrapping = TextWrapping.Wrap, MaxWidth = 520
+        });
+        var load = new Button { Content = "Elegir imagen…", Padding = new Thickness(10, 2, 10, 2), Margin = new Thickness(0, 8, 0, 0), HorizontalAlignment = HorizontalAlignment.Left };
         load.Click += (_, _) => LoadImage();
+        imagePanel.Children.Add(load);
+        imagePanel.Children.Add(new Border { BorderBrush = Brushes.LightGray, BorderThickness = new Thickness(1), Margin = new Thickness(0, 8, 0, 0), Background = new SolidColorBrush(Color.FromRgb(0xF4, 0xF6, 0xF8)), Child = _imagePreview });
+        _tabs.Items.Add(new TabItem { Header = "Imagen (escaneada o foto)", Content = imagePanel });
+
+        Body.Children.Add(_tabs);
+        FillStyles();
+
         var ok = AddButton("Usar esta firma", isDefault: true);
         ok.Click += (_, _) => Accept();
         AddButton("Cancelar", isCancel: true);
     }
 
+    private void FillStyles()
+    {
+        _styles.Children.Clear();
+        string text = string.IsNullOrWhiteSpace(_typedName.Text) ? "Tu nombre" : _typedName.Text.Trim();
+        var installed = Fonts.SystemFontFamilies.Select(f => f.Source).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (string font in ScriptFonts.Where(installed.Contains).Take(4))
+        {
+            var option = new RadioButton
+            {
+                GroupName = "estilo", Tag = font, Margin = new Thickness(0, 2, 0, 2), VerticalContentAlignment = VerticalAlignment.Center,
+                IsChecked = font == (_typedFont ??= font),
+                Content = new TextBlock { Text = text, FontFamily = new FontFamily(font), FontSize = 30, Foreground = new SolidColorBrush(InkBlue), Margin = new Thickness(6, 0, 0, 0) }
+            };
+            option.Checked += (_, _) => _typedFont = font;
+            _styles.Children.Add(option);
+        }
+        if (_styles.Children.Count == 0)
+            _styles.Children.Add(new TextBlock { Text = "Este equipo no tiene letras de tipo manuscrito instaladas.", Foreground = Brushes.DimGray });
+    }
+
     private void Accept()
     {
-        if (_ink.Strokes.Count == 0)
+        BitmapSource? result = _tabs.SelectedIndex switch
         {
-            MessageBox.Show(this, "Dibuja primero la firma o carga una imagen.", "Pliego");
+            0 => _ink.Strokes.Count == 0 ? null : RenderStrokes(),
+            1 => string.IsNullOrWhiteSpace(_typedName.Text) || _typedFont is null ? null : RenderTyped(_typedName.Text.Trim(), _typedFont),
+            _ => _cleanImage
+        };
+        if (result is null)
+        {
+            MessageBox.Show(this, _tabs.SelectedIndex switch
+            {
+                0 => "Dibuja primero la firma.",
+                1 => "Escribe tu nombre y elige un estilo.",
+                _ => "Elige primero la imagen de tu firma."
+            }, "Pliego");
             return;
         }
+        HandwritingStore.Save(result);
+        DialogResult = true;
+    }
+
+    private BitmapSource RenderStrokes()
+    {
         var bounds = _ink.Strokes.GetBounds();
         const double pad = 4;
         var visual = new DrawingVisual();
@@ -128,18 +212,34 @@ public sealed class HandwritingDialog : SmallDialog
             _ink.Strokes.Draw(dc);
             dc.Pop();
         }
+        return Rasterize(visual, bounds.Width + 2 * pad, bounds.Height + 2 * pad);
+    }
+
+    private static BitmapSource RenderTyped(string text, string font)
+    {
+        var formatted = new FormattedText(text, System.Globalization.CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
+            new Typeface(new FontFamily(font), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal), 64,
+            new SolidColorBrush(InkBlue), 1.0);
+        var ink = formatted.BuildGeometry(new Point(0, 0)).Bounds;
+        const double pad = 6;
+        var visual = new DrawingVisual();
+        using (var dc = visual.RenderOpen())
+            dc.DrawText(formatted, new Point(-ink.X + pad, -ink.Y + pad));
+        return Rasterize(visual, ink.Width + 2 * pad, ink.Height + 2 * pad);
+    }
+
+    private static BitmapSource Rasterize(Visual visual, double width, double height)
+    {
         const double dpi = 96 * 3; // 3x para que se vea nítida al imprimir
-        int width = (int)Math.Ceiling((bounds.Width + 2 * pad) * 3);
-        int height = (int)Math.Ceiling((bounds.Height + 2 * pad) * 3);
-        var bitmap = new RenderTargetBitmap(Math.Max(1, width), Math.Max(1, height), dpi, dpi, PixelFormats.Pbgra32);
+        var bitmap = new RenderTargetBitmap(Math.Max(1, (int)Math.Ceiling(width * 3)), Math.Max(1, (int)Math.Ceiling(height * 3)), dpi, dpi, PixelFormats.Pbgra32);
         bitmap.Render(visual);
-        HandwritingStore.Save(bitmap);
-        DialogResult = true;
+        bitmap.Freeze();
+        return bitmap;
     }
 
     private void LoadImage()
     {
-        var dialog = new OpenFileDialog { Filter = "Imágenes|*.png;*.jpg;*.jpeg;*.bmp", Title = "Imagen de tu firma (mejor PNG con fondo transparente)" };
+        var dialog = new OpenFileDialog { Filter = "Imágenes|*.png;*.jpg;*.jpeg;*.bmp;*.heic;*.webp", Title = "Imagen de tu firma" };
         if (dialog.ShowDialog(this) != true) return;
         try
         {
@@ -148,13 +248,63 @@ public sealed class HandwritingDialog : SmallDialog
             image.CacheOption = BitmapCacheOption.OnLoad;
             image.UriSource = new Uri(dialog.FileName);
             image.EndInit();
-            HandwritingStore.Save(image);
-            DialogResult = true;
+            _cleanImage = CleanScannedSignature(image);
+            _imagePreview.Source = _cleanImage;
+            if (_cleanImage is null)
+                MessageBox.Show(this, "No se ha encontrado ninguna firma en la imagen (¿está muy clara o el papel no es blanco?).", "Pliego");
         }
         catch (Exception ex)
         {
             MessageBox.Show(this, "No se pudo leer la imagen: " + ex.Message, "Pliego");
         }
+    }
+
+    /// <summary>
+    /// Quita el fondo de una firma escaneada o fotografiada: lo claro pasa a transparente (con borde suave), el trazo
+    /// se queda con su color y se recorta lo que sobra. Las fotos grandes se reducen a un tamaño razonable.
+    /// </summary>
+    public static BitmapSource? CleanScannedSignature(BitmapSource source)
+    {
+        BitmapSource input = source;
+        double longest = Math.Max(source.PixelWidth, source.PixelHeight);
+        if (longest > 2400)
+            input = new TransformedBitmap(source, new ScaleTransform(2400 / longest, 2400 / longest));
+        var bgra = new FormatConvertedBitmap(input, PixelFormats.Bgra32, null, 0);
+        int w = bgra.PixelWidth, h = bgra.PixelHeight, stride = w * 4;
+        var px = new byte[stride * h];
+        bgra.CopyPixels(px, stride, 0);
+
+        // El fondo de una foto no es blanco puro: se toma como referencia el tono claro típico de la imagen
+        var histogram = new int[256];
+        for (int i = 0; i < px.Length; i += 4) histogram[(px[i] * 29 + px[i + 1] * 150 + px[i + 2] * 77) >> 8]++;
+        int paper = 255, seen = 0;
+        for (int v = 255; v >= 0; v--) { seen += histogram[v]; if (seen > px.Length / 4 / 2) { paper = v; break; } } // mediana
+        double ink = paper - 60, soft = paper - 25; // por debajo de ink: trazo opaco; entre ink y soft: semitransparente
+
+        int minX = w, minY = h, maxX = -1, maxY = -1;
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+            {
+                int i = y * stride + x * 4;
+                int lum = (px[i] * 29 + px[i + 1] * 150 + px[i + 2] * 77) >> 8;
+                byte alpha = lum <= ink ? (byte)255 : lum >= soft ? (byte)0 : (byte)(255 * (soft - lum) / (soft - ink));
+                px[i + 3] = alpha;
+                if (alpha > 40)
+                {
+                    if (x < minX) minX = x;
+                    if (x > maxX) maxX = x;
+                    if (y < minY) minY = y;
+                    if (y > maxY) maxY = y;
+                }
+            }
+        if (maxX < 0) return null;
+        int pad = 6;
+        minX = Math.Max(0, minX - pad); minY = Math.Max(0, minY - pad);
+        maxX = Math.Min(w - 1, maxX + pad); maxY = Math.Min(h - 1, maxY + pad);
+        var full = BitmapSource.Create(w, h, 96, 96, PixelFormats.Bgra32, null, px, stride);
+        var cropped = new CroppedBitmap(full, new Int32Rect(minX, minY, maxX - minX + 1, maxY - minY + 1));
+        cropped.Freeze();
+        return cropped;
     }
 
     /// <summary>Devuelve true si se ha guardado una firma.</summary>
@@ -166,7 +316,7 @@ public sealed class HandwritingDialog : SmallDialog
 // =====================================================================
 
 public sealed record SignOptions(X509Certificate2 Certificate, string? Reason, string? Location, bool Visible,
-    bool IncludeHandwriting, string? TimestampUrl, bool LongTermValidation, bool ShowTaxId);
+    bool IncludeHandwriting, string? TimestampUrl, bool LongTermValidation, bool ShowTaxId, StampStyle Style = StampStyle.Formal);
 
 public sealed class SignDialog : SmallDialog
 {
@@ -177,6 +327,7 @@ public sealed class SignDialog : SmallDialog
     private readonly CheckBox _visible = new() { Content = "Firma visible (después eliges dónde con un clic)", IsChecked = true, Margin = new Thickness(0, 10, 0, 0) };
     private readonly CheckBox _handwriting = new() { Content = "Incluir mi firma manuscrita (garabato) en el sello", Margin = new Thickness(0, 6, 0, 0) };
     private readonly CheckBox _showTaxId = new() { Content = "Mostrar mi NIF/DNI en el sello (no es necesario: va dentro del certificado)", Margin = new Thickness(0, 6, 0, 0) };
+    private readonly ComboBox _style = new() { Margin = new Thickness(0, 4, 0, 0), MinWidth = 380, HorizontalAlignment = HorizontalAlignment.Left };
     private readonly Image _preview = new() { Height = 56, MaxWidth = 220, Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Left };
     private readonly TextBlock _nameLine = new() { Margin = new Thickness(0, 4, 0, 0), Foreground = Brushes.DimGray };
     private readonly CheckBox _timestamp = new()
@@ -229,6 +380,15 @@ public sealed class SignDialog : SmallDialog
         Body.Children.Add(Label("Lugar (opcional):"));
         Body.Children.Add(_location);
         Body.Children.Add(_visible);
+        _style.Items.Add("Formal: recuadro con los datos (como los sellos de la Administración)");
+        _style.Items.Add("Nombre destacado (como el de Adobe Acrobat)");
+        _style.SelectedIndex = Settings.Get("estilo-sello") == "destacado" ? 1 : 0;
+        var styleRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(20, 4, 0, 0) };
+        styleRow.Children.Add(new TextBlock { Text = "Aspecto del sello:", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 4, 8, 0) });
+        styleRow.Children.Add(_style);
+        Body.Children.Add(styleRow);
+        _visible.Checked += (_, _) => _style.IsEnabled = true;
+        _visible.Unchecked += (_, _) => _style.IsEnabled = false;
 
         _handwriting.IsEnabled = HandwritingStore.Exists;
         _handwriting.IsChecked = HandwritingStore.Exists;
@@ -242,7 +402,7 @@ public sealed class SignDialog : SmallDialog
             Padding = new Thickness(4), MinWidth = 160, Child = _preview
         };
         row.Children.Add(frame);
-        var draw = new Button { Content = "Dibujar mi firma…", Margin = new Thickness(10, 0, 0, 0), Padding = new Thickness(8, 3, 8, 3), VerticalAlignment = VerticalAlignment.Center };
+        var draw = new Button { Content = "Crear mi firma (dibujar, escribir o imagen)…", Margin = new Thickness(10, 0, 0, 0), Padding = new Thickness(8, 3, 8, 3), VerticalAlignment = VerticalAlignment.Center };
         draw.Click += (_, _) =>
         {
             if (HandwritingDialog.Ask(this))
@@ -409,12 +569,14 @@ public sealed class SignDialog : SmallDialog
     {
         var dialog = new SignDialog { Owner = owner };
         if (dialog.ShowDialog() != true || dialog.SelectedEntry is not { } entry) return null;
+        Settings.Set("estilo-sello", dialog._style.SelectedIndex == 1 ? "destacado" : "formal");
         var selected = entry.Certificate;
         return new SignOptions(selected, Empty(dialog._reason.Text), Empty(dialog._location.Text),
             dialog._visible.IsChecked == true, dialog._visible.IsChecked == true && dialog._handwriting.IsChecked == true,
             dialog._timestamp.IsChecked == true ? Empty(dialog._timestampUrl.Text) : null,
             dialog._ltv.IsChecked == true,
-            dialog._showTaxId.IsChecked == true);
+            dialog._showTaxId.IsChecked == true,
+            dialog._style.SelectedIndex == 1 ? StampStyle.Destacado : StampStyle.Formal);
     }
 
     private static string? Empty(string text) => string.IsNullOrWhiteSpace(text) ? null : text.Trim();

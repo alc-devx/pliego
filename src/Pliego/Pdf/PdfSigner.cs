@@ -29,7 +29,16 @@ public sealed class SignatureRequest
 
     /// <summary>Mostrar el NIF/DNI en el sello visible (por defecto no).</summary>
     public bool ShowTaxId { get; init; }
+
+    /// <summary>Aspecto del sello visible (sin firma manuscrita).</summary>
+    public StampStyle Style { get; init; } = StampStyle.Formal;
 }
+
+/// <summary>
+/// Formal: recuadro con los datos uno debajo de otro, como los sellos de la Administración o de AutoFirma.
+/// Destacado: el nombre grande a la izquierda y los datos a la derecha, como el de Adobe Acrobat.
+/// </summary>
+public enum StampStyle { Formal, Destacado }
 
 /// <summary>No se pudo obtener el sello de tiempo (sin internet, servidor caído...).</summary>
 public sealed class TimestampException : Exception
@@ -416,8 +425,40 @@ public static class PdfSigner
 
         if (imageRef is not null && hw is not null)
             HandwritingStamp();
+        else if (request.Style == StampStyle.Formal)
+            FormalStamp();
         else
             TextStamp();
+
+        // ---- Estilo "formal": recuadro fino, título y los datos como en un sello oficial
+        void FormalStamp()
+        {
+            double pad = Math.Clamp(Math.Min(width, height) * 0.07, 2.5, 7);
+            // Recuadro y franja del título
+            content.Append($"q 0.55 0.60 0.68 RG 0.6 w 0.3 0.3 {F(width - 0.6)} {F(height - 0.6)} re S Q\n");
+            var lines = new List<StampLine>
+            {
+                new("FIRMADO ELECTRÓNICAMENTE", true, 0.82, SealNavy, 0.06),
+                new("Firmante: " + name, true, 1, InkDark),
+            };
+            if (taxId is not null) lines.Add(new("NIF: " + taxId, false, 1, InkDark));
+            if (organization is not null) lines.Add(new("En representación de: " + organization, false, 1, InkDark));
+            lines.Add(new("Fecha: " + date, false, 1, InkDark));
+            if (!string.IsNullOrWhiteSpace(request.Reason)) lines.Add(new("Motivo: " + request.Reason, false, 1, InkGray));
+            if (!string.IsNullOrWhiteSpace(request.Location)) lines.Add(new("Lugar: " + request.Location, false, 1, InkGray));
+            if (!string.IsNullOrWhiteSpace(issuer)) lines.Add(new("Certificado emitido por: " + issuer, false, 0.9, InkGray));
+
+            double maxSize = Math.Clamp(height / 6.5, 5, 11);
+            double size = FitLines(lines, width - 2 * pad, height - 2 * pad - 2, maxSize);
+            double titleHeight = lines[0].Scale * size * 1.22;
+            double block = lines.Sum(l => l.Scale * size * 1.22) + 2;
+            double top = height / 2 + block / 2;
+            WriteLines(content, lines.Take(1).ToList(), pad, top, size, center: false, width);
+            // Línea bajo el título
+            double ruleY = top - titleHeight - 0.8;
+            content.Append($"q 0.75 0.79 0.85 RG 0.5 w {F(pad)} {F(ruleY)} m {F(width - pad)} {F(ruleY)} l S Q\n");
+            WriteLines(content, lines.Skip(1).ToList(), pad, ruleY - 1.2, size, center: false, width);
+        }
 
         // ---- Estilo "solo texto", sobrio como el de Adobe o Autofirma: sin dibujos ni colores llamativos.
         //      Ancho: el nombre grande a la izquierda y los datos a la derecha. Estrecho: todo en una columna.

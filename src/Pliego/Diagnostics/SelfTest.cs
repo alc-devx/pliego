@@ -1059,6 +1059,29 @@ internal static class SelfTest
             check("Word", false, ex.Message);
         }
 
+        // Firma escaneada: el fondo (papel algo gris, como en una foto) se vuelve transparente y se recorta
+        {
+            int w = 400, h = 200, stride = w * 4;
+            var px = new byte[stride * h];
+            var rnd = new Random(1);
+            for (int i = 0; i < px.Length; i += 4) { byte g = (byte)rnd.Next(205, 225); px[i] = px[i + 1] = px[i + 2] = g; px[i + 3] = 255; }
+            for (int x = 120; x < 280; x++)
+                for (int y = 95; y < 105 + (x % 7); y++) { int i = y * stride + x * 4; px[i] = 120; px[i + 1] = 40; px[i + 2] = 20; }
+            var photo = BitmapSource.Create(w, h, 96, 96, PixelFormats.Bgra32, null, px, stride);
+            var clean = HandwritingDialog.CleanScannedSignature(photo);
+            bool ok = clean is not null && clean.PixelWidth < 200 && clean.PixelHeight < 40;
+            if (clean is not null)
+            {
+                var c = new FormatConvertedBitmap(clean, PixelFormats.Bgra32, null, 0);
+                var corner = new byte[4];
+                c.CopyPixels(new Int32Rect(0, 0, 1, 1), corner, 4, 0);
+                var middle = new byte[4];
+                c.CopyPixels(new Int32Rect(c.PixelWidth / 2, c.PixelHeight / 2, 1, 1), middle, 4, 0);
+                ok &= corner[3] == 0 && middle[3] == 255;
+            }
+            check("firma escaneada: quita el fondo y recorta", ok, $"tamaño={clean?.PixelWidth}x{clean?.PixelHeight}");
+        }
+
         var current = new Version(0, 9, 5);
         check("versión nueva: compara bien las versiones",
             UpdateChecker.IsNewer(UpdateChecker.ParseTag("v0.9.6"), current) && UpdateChecker.IsNewer(UpdateChecker.ParseTag("v1.0"), current) &&
@@ -1146,7 +1169,8 @@ internal static class SelfTest
             {
                 byte[] signed = PdfSigner.Sign(File.ReadAllBytes(P(input)), cert, new SignatureRequest
                 {
-                    PageIndex = 0, Rectangle = new double[] { 320, 60, 540, 120 }, Reason = "Conforme", Location = "Málaga"
+                    PageIndex = 0, Rectangle = new double[] { 320, 60, 540, 120 }, Reason = "Conforme", Location = "Málaga",
+                    Style = output.StartsWith("factura_word") ? StampStyle.Formal : StampStyle.Destacado
                 });
                 File.WriteAllBytes(P(output), signed);
                 var checks = PdfSigner.Verify(signed);

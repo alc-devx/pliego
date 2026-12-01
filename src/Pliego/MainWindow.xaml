@@ -271,7 +271,7 @@
                         </HeaderedContentControl>
                         <HeaderedContentControl x:Name="SignToolBar" Style="{StaticResource Group}" Header="Firmar">
                             <StackPanel Orientation="Horizontal">
-                                <Button Style="{StaticResource Big}" Foreground="{StaticResource SignColor}" Tag="&#xEE56;" Content="Firma manuscrita" Click="Handwriting_Click" ToolTip="Dibujar tu firma y colocarla en la página" />
+                                <Button Style="{StaticResource Big}" Foreground="{StaticResource SignColor}" Tag="&#xEE56;" Content="Firma manuscrita" Click="Handwriting_Click" ToolTip="Dibujar, escribir o cargar (escaneada) tu firma y colocarla en la página" />
                                 <Button Style="{StaticResource Big}" Foreground="{StaticResource SignColor}" Tag="&#xEB95;" Content="Firmar con certificado" Click="SignCertificate_Click" ToolTip="Firmar con tu certificado digital (FNMT, DNIe, empresa…)" />
                             </StackPanel>
                         </HeaderedContentControl>
