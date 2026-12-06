@@ -68,8 +68,8 @@ $lista = @(
     @{ Tag = "v0.9.9"; Carpeta = "v0.9.9_2026-12-02_0020"; Titulo = "Pliego 0.9.9";
        Texto = "Sello de firma formal (como los oficiales), firma manuscrita dibujada, escrita o desde foto, revisión PAdES." },
     @{ Tag = "v0.9.10"; Carpeta = "v0.9.10_2026-12-05_1400"; Titulo = "Pliego 0.9.10";
-       Texto = "Correcciones de las pruebas en Windows 10 (edición con cualquier alfabeto, números de página, impresión en vectores, OCR girado, permisos)." },
-    @{ Tag = "v0.9.11"; Carpeta = "v0.9.11_2026-12-06_1500"; Titulo = "Pliego 0.9.11"; Texto = "" }
+       Texto = "**Correcciones de las pruebas en Windows 10** (también mejoran Windows 11)`n`n- Editar texto: sin «ÿ» ni letras perdidas; símbolos y otros alfabetos (→ ✓ € ½, cirílico, chino…) con fuentes de Windows incrustadas solo en parte.`n- Números de página y marcas de agua en todos los PDF.`n- Resaltar, subrayar y tachar con un arrastre fino; notas, formas y dibujos visibles en cualquier lector e impresora.`n- **Impresión en vectores**: texto nítido y trabajos mucho más pequeños, con los formularios rellenados.`n- OCR de escaneos girados; los PDF protegidos avisan de lo que no permiten; un mismo PDF en una sola ventana.`n- TIFF de varias páginas, búsqueda con páginas de distinto tamaño, recientes con «_».`n`nLa 0.9.11 corrige lo que se encontró al probar esta versión: es mejor instalar la 0.9.11." },
+    @{ Tag = "v0.9.11"; Carpeta = "v0.9.11_2026-12-06_1425"; Titulo = "Pliego 0.9.11"; Texto = "" }
 )
 
 $ok = $true
