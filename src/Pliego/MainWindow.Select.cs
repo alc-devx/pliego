@@ -727,6 +727,11 @@ public partial class MainWindow
     /// <summary>Ctrl+C con algo seleccionado: copia la imagen o el texto.</summary>
     private bool CopySelection()
     {
+        if (_doc?.Permissions is { Copy: false })
+        {
+            SetStatus("El autor de este PDF no permite copiar su texto.");
+            return true;
+        }
         if (_selection is not { } selection) return false;
         if (selection.ImageIndex is { } imageIndex)
         {
@@ -849,6 +854,7 @@ public partial class MainWindow
         });
         menu.Items.Add(new Separator());
         Add(menu, "Seleccionar todo en esta página", () => SelectAllOnPage(page, element), gesture: "Ctrl+A");
+        ApplyPermissions(menu, ViewerMenuAction);
         menu.PlacementTarget = element;
         menu.IsOpen = true;
         e.Handled = true;

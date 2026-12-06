@@ -9,7 +9,11 @@ namespace Pliego.Pdf;
 public sealed record RedactionResult(int Characters, int Images, int Drawings, int Annotations, int Groups);
 
 /// <summary>Una palabra reconocida por OCR: texto y caja en la página mostrada (de 0 a 1).</summary>
-public sealed record OcrWord(string Text, Rect Box);
+/// <summary>
+/// Palabra reconocida. Box: su recuadro en la página (normalizado, como se ve en pantalla). Quarter: cuántos cuartos de
+/// vuelta (a la derecha) hubo que girar la imagen para leerla; 0 si el texto está derecho.
+/// </summary>
+public sealed record OcrWord(string Text, Rect Box, int Quarter = 0);
 
 /// <summary>
 /// Herramientas "Pro" como las de Acrobat: tachar de forma definitiva, añadir la capa de texto del OCR y leer el
@@ -262,9 +266,18 @@ public sealed partial class PdfDocument
                 foreach (var word in words)
                 {
                     if (string.IsNullOrWhiteSpace(word.Text)) continue;
-                    var bl = MapToPage(page, word.Box.Left, word.Box.Bottom);
-                    var br = MapToPage(page, word.Box.Right, word.Box.Bottom);
-                    var tl = MapToPage(page, word.Box.Left, word.Box.Top);
+                    // Esquinas de la palabra según el sentido de lectura (abajo-izquierda, abajo-derecha, arriba-izquierda)
+                    var (L, T, R, B) = (word.Box.Left, word.Box.Top, word.Box.Right, word.Box.Bottom);
+                    var (p0, p1, p2) = (word.Quarter & 3) switch
+                    {
+                        1 => (new Point(R, B), new Point(R, T), new Point(L, B)),
+                        2 => (new Point(R, T), new Point(L, T), new Point(R, B)),
+                        3 => (new Point(L, T), new Point(L, B), new Point(R, T)),
+                        _ => (new Point(L, B), new Point(R, B), new Point(L, T)),
+                    };
+                    var bl = MapToPage(page, p0.X, p0.Y);
+                    var br = MapToPage(page, p1.X, p1.Y);
+                    var tl = MapToPage(page, p2.X, p2.Y);
                     Vector across = br - bl, up = tl - bl;
                     double width = across.Length, height = up.Length;
                     if (width < 0.5 || height < 0.5) continue;

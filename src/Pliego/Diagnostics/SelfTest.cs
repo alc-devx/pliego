@@ -155,6 +155,7 @@ internal static class SelfTest
             RunMarkTests(outputFolder, (n, ok, d) => Check(n, ok, d));
             RunProTests(outputFolder, (n, ok, d) => Check(n, ok, d));
             RunRealDocumentTests(outputFolder, (n, ok, d) => Check(n, ok, d), text => report.AppendLine("INFO  " + text));
+            RunWindows10ReportTests(outputFolder, (n, ok, d) => Check(n, ok, d), text => report.AppendLine("INFO  " + text));
             RunInputParsingTests((n, ok, d) => Check(n, ok, d));
             RunOfficeTest(outputFolder, (n, ok, d) => Check(n, ok, d), text => report.AppendLine("INFO  " + text));
             try
@@ -575,6 +576,15 @@ internal static class SelfTest
             again.Any(f => f.Value == "José Pérez Núñez") && again.Any(f => f.Kind == FormFieldKind.CheckBox && f.Checked) &&
             again.Any(f => f.Value == "Granada"),
             string.Join("; ", again.Select(f => $"{f.Name}='{f.Value}' marcado={f.Checked}")));
+
+        // M8: para imprimir en vectores los campos se funden en la página y siguen saliendo
+        using (var copy = doc.CreatePrintCopy())
+        {
+            string flat = copy?.GetPageText(0) ?? "";
+            check("imprimir formulario: los valores van en la copia de impresión",
+                copy is not null && flat.Contains("José Pérez Núñez") && flat.Contains("Granada"),
+                copy is null ? "sin copia (se imprimiría como imagen)" : $"texto='{flat.Replace('\n', ' ').Trim()}'");
+        }
     }
 
     [System.Runtime.InteropServices.DllImport("ole32.dll")]
@@ -1032,6 +1042,22 @@ internal static class SelfTest
                 var look = scan.RenderPage(0, 400, 566)!;
                 scan.Save(P("escaneo_ocr.pdf"));
                 check("OCR: la página se ve igual (texto invisible)", InkIn(look, 0, 0, 1, 1) > 100, "");
+
+                // M4: el mismo escaneo, pero metido de lado (girado 90°)
+                var sideways = new TransformedBitmap(BitmapFrame.Create(new Uri(P("escaneo.png")), BitmapCreateOptions.None, BitmapCacheOption.OnLoad), new System.Windows.Media.RotateTransform(90));
+                var encoder90 = new PngBitmapEncoder();
+                encoder90.Frames.Add(BitmapFrame.Create(sideways));
+                using (var file90 = File.Create(P("escaneo_90.png"))) encoder90.Save(file90);
+                using var scan90 = PdfDocument.CreateEmpty();
+                scan90.InsertImages(new[] { ImageImport.Prepare(P("escaneo_90.png")) }, 0);
+                var picture90 = scan90.RenderPageAtDpi(0, OcrService.DpiFor(scan90.GetPageSize(0)))!;
+                var words90 = Task.Run(() => OcrService.RecognizeAsync(engine, picture90)).GetAwaiter().GetResult();
+                int added90 = scan90.AddInvisibleText(0, words90);
+                string text90 = scan90.GetPageText(0);
+                var hits90 = scan90.Search("prueba", false, CancellationToken.None);
+                check("OCR de un escaneo girado 90°", added90 > 3 && words90.All(w => w.Quarter == 3) && hits90.Count > 0 &&
+                    hits90[0].Rects[0].Height > hits90[0].Rects[0].Width,
+                    $"palabras={added90} giro={words90.FirstOrDefault()?.Quarter} calidad={OcrService.Quality(words90):0.00} resultados={hits90.Count} texto='{text90.Replace('\n', ' ').Trim()[..Math.Min(50, text90.Trim().Length)]}'");
             }
         }
         catch (Exception ex)
@@ -1101,7 +1127,7 @@ internal static class SelfTest
     /// </summary>
     private static void RunRealDocumentTests(string folder, Action<string, bool, string> check, Action<string> info)
     {
-        string source = Path.GetFullPath(Path.Combine(folder, "..", "src", "Pliego", "Diagnostics", "Muestras", "factura_word.pdf"));
+        string source = Sample(folder, "factura_word.pdf");
         if (!File.Exists(source))
         {
             info("PDF real de muestra no encontrado: " + source);
@@ -1183,6 +1209,303 @@ internal static class SelfTest
         catch (Exception ex)
         {
             check("PDF real", false, ex.GetType().Name + ": " + ex.Message);
+        }
+    }
+
+    private static string Sample(string folder, string name) =>
+        Path.GetFullPath(Path.Combine(folder, "..", "src", "Pliego", "Diagnostics", "Muestras", name));
+
+    /// <summary>Fallos encontrados en las pruebas de Windows 10 (informe del 5/12/2026).</summary>
+    /// <summary>Fallos del informe de la 0.9.10 en Windows 10: combinar (A1), permisos (A2), CropBox (M1), enlaces (M3).</summary>
+    private static void RunReport0910Tests(string folder, Action<string, bool, string> check)
+    {
+        string P(string name) => Path.Combine(folder, name);
+
+        // A1 + M3: combinar con formularios (dos veces el mismo, relleno), enlaces y marcadores y uno firmado.
+        // Antes, PDFium se caía (el proceso entero) al dibujar los campos copiados.
+        try
+        {
+            string form = P("formulario_relleno.pdf"), links = Sample(folder, "marcadores_enlaces.pdf");
+            var merged = PdfDocument.CreateEmpty();
+            int at = 0;
+            var starts = new List<int>();
+            foreach (string file in new[] { P("muestra.pdf"), form, form, links, P("firmado1.pdf") })
+            {
+                starts.Add(at);
+                at += merged.InsertDocument(file, at, null);
+            }
+            var rebuilt = merged.CompleteImports(bookmarks: true);
+            if (rebuilt is not null) merged.Dispose();
+            using var doc = rebuilt ?? merged;
+            int formPage = starts[1], secondForm = starts[2];
+            for (int i = 0; i < doc.PageCount; i++) doc.RenderPage(i, 120, 170);
+            var first = doc.GetFormFields(formPage);
+            var second = doc.GetFormFields(secondForm);
+            bool values = first.Any(f => f.Value == "José Pérez Núñez") && second.Any(f => f.Value == "José Pérez Núñez");
+            bool renamed = first.Any(f => f.Name == "nombre") && second.Any(f => f.Name == "nombre_2");
+            check("combinar formularios sin cerrarse: campos y valores de cada uno", doc.HasForm && values && renamed,
+                $"campos={first.Count}+{second.Count} nombres={string.Join(",", second.Select(f => f.Name))}");
+            check("combinar un PDF firmado: la firma no pasa (ya no sería válida)", doc.SignatureCount == 0, $"firmas={doc.SignatureCount}");
+            doc.Save(P("combinado.pdf"));
+
+            var reader = new PdfFileReader(File.ReadAllBytes(P("combinado.pdf")));
+            var pages = reader.GetPageRefs();
+            int linksOk = 0, linksTotal = 0;
+            for (int i = starts[3]; i < starts[4]; i++)
+                if (reader.Resolve(((PdfDict)reader.Resolve(pages[i])!).Get("Annots")) is PdfArray annots)
+                    foreach (var a in annots.Items)
+                        if (reader.Resolve(a) is PdfDict link && link.GetName("Subtype") == "Link" && link.Get("A") is null)
+                        {
+                            linksTotal++;
+                            if (reader.Resolve(link.Get("Dest")) is PdfArray d && d.Items[0] is PdfRef target && pages.FindIndex(p => p.Number == target.Number) == i + 1)
+                                linksOk++;
+                        }
+            var outlines = reader.Resolve(reader.Catalog.Get("Outlines")) as PdfDict;
+            int marks = 0;
+            for (var item = outlines?.Get("First"); item is PdfRef r && marks < 50; item = ((PdfDict)reader.Resolve(r)!).Get("Next")) marks++;
+            check("combinar: enlaces internos a su página nueva y un marcador por archivo",
+                linksTotal >= 4 && linksOk == linksTotal && marks == 5, $"enlaces={linksOk}/{linksTotal} marcadores={marks}");
+
+            // Insertar un formulario en un documento abierto (Insertar PDF / arrastrar)
+            using var open = PdfDocument.Open(P("muestra.pdf"));
+            open.InsertDocument(form, 1, null);
+            using var inserted = open.CompleteImports(bookmarks: false);
+            inserted?.RenderPage(1, 120, 170);
+            check("insertar un formulario en un PDF abierto", inserted is not null && inserted.GetFormFields(1).Count > 0, "");
+        }
+        catch (Exception ex)
+        {
+            check("combinar formularios", false, ex.ToString());
+        }
+
+        // A2: PDF que no permite imprimir, copiar ni modificar (sin contraseña de apertura, como el 05 del informe)
+        try
+        {
+            using (var plain = PdfDocument.Open(P("muestra.pdf")))
+                File.WriteAllBytes(P("restringido.pdf"), PdfEncryptor.Encrypt(plain.SaveToBytesWithoutSecurity(), "", "Duena456",
+                    new PdfPermissions(Print: false, Copy: false, Edit: false, Comment: true, FillForms: true)));
+            using var restricted = PdfDocument.Open(P("restringido.pdf"));
+            var p = restricted.Permissions;
+            bool rules = !MainWindow.IsAllowed(p, DocAction.Print) && !MainWindow.IsAllowed(p, DocAction.Modify) &&
+                         !MainWindow.IsAllowed(p, DocAction.Copy) && !MainWindow.IsAllowed(p, DocAction.Sign) &&
+                         MainWindow.IsAllowed(p, DocAction.Annotate);
+            check("PDF restringido: imprimir, modificar, copiar y firmar bloqueados; comentar permitido", p.Restricted && rules, p.ToString());
+            using var target = PdfDocument.CreateEmpty();
+            bool refused;
+            try
+            {
+                target.InsertDocument(P("restringido.pdf"), 0, null);
+                refused = false;
+            }
+            catch (InvalidOperationException)
+            {
+                refused = true;
+            }
+            check("PDF restringido: no se puede sacar a otro documento combinando", refused, "");
+        }
+        catch (Exception ex)
+        {
+            check("PDF restringido", false, ex.ToString());
+        }
+
+        // M1: página con CropBox que no empieza en 0,0 (se veía en blanco). Variantes de prueba en selftest\m1_*.pdf
+        foreach (string variant in Directory.GetFiles(folder, "m1_*.pdf"))
+            try
+            {
+                using var doc = PdfDocument.Open(variant);
+                var size = doc.GetPageSize(4);
+                int ink = InkIn(doc.RenderPage(4, (int)(size.Width / 2), (int)(size.Height / 2))!, 0, 0, 1, 1);
+                check($"CropBox desplazado ({Path.GetFileName(variant)})", ink > 500, $"tamaño={size.Width:0}x{size.Height:0} tinta={ink}");
+            }
+            catch (Exception ex)
+            {
+                check($"CropBox desplazado ({Path.GetFileName(variant)})", false, ex.Message);
+            }
+        try
+        {
+            using var doc = PdfDocument.Open(Sample(folder, "rotadas_cropbox.pdf"));
+            var size = doc.GetPageSize(4);
+            var look = doc.RenderPage(4, (int)(size.Width / 2), (int)(size.Height / 2))!;
+            int ink = InkIn(look, 0, 0, 1, 1);
+            using var copy = doc.CreatePrintCopy()!;
+            int printInk = InkIn(copy.RenderPage(4, (int)(size.Width / 2), (int)(size.Height / 2))!, 0, 0, 1, 1);
+            string text = doc.GetPageText(4);
+            check("página con CropBox desplazado: se ve y se imprime", ink > 500 && printInk > 500 && text.Contains("ARRIBA-DERECHA"),
+                $"tamaño={size.Width:0}x{size.Height:0} tinta={ink} impresión={printInk}");
+        }
+        catch (Exception ex)
+        {
+            check("página con CropBox", false, ex.ToString());
+        }
+    }
+
+    private static void RunWindows10ReportTests(string folder, Action<string, bool, string> check, Action<string> info)
+    {
+        string P(string name) => Path.Combine(folder, name);
+
+        // A1: números de página y marca de agua con fuentes compartidas entre páginas o heredadas del árbol de páginas
+        foreach (string sample in new[] { "marcadores_enlaces.pdf", "recursos_heredados.pdf" })
+        {
+            string source = Sample(folder, sample);
+            if (!File.Exists(source)) { info("Falta la muestra " + sample); continue; }
+            try
+            {
+                string output = P("R_numeros_marca_" + sample);
+                using (var doc = PdfDocument.Open(source))
+                {
+                    for (int i = 0; i < doc.PageCount; i++) doc.RenderPage(i, 200, 280); // como la vista: páginas ya cargadas
+                    doc.AddPageNumbers("Página {n} de {total}", PageNumberPosition.BottomCenter, 10, 1);
+                    doc.AddWatermark("BORRADOR", System.Windows.Media.Color.FromRgb(200, 30, 30), 0.25);
+                    doc.Save(output);
+                }
+                var missing = PdfResourceCheck.MissingFonts(File.ReadAllBytes(output));
+                using var again = PdfDocument.Open(output);
+                bool texts = Enumerable.Range(0, again.PageCount).All(i => again.GetPageText(i).Contains($"Página {i + 1} de {again.PageCount}"));
+                check($"números de página y marca de agua: fuentes en los recursos ({sample})", missing.Count == 0 && texts,
+                    missing.Count == 0 ? "" : string.Join(", ", missing.Take(6)));
+            }
+            catch (Exception ex)
+            {
+                check($"números de página y marca de agua ({sample})", false, ex.Message);
+            }
+        }
+
+        // A5: resaltar arrastrando el ratón a lo largo de la línea (arrastre fino, sin pasar por el centro de las letras)
+        try
+        {
+            using var doc = PdfDocument.Open(P("muestra.pdf"));
+            // «Pagina 1 de prueba»: x=72, línea base y=760, 28 pt → se arrastra a 2 puntos por encima de la línea base
+            double y = (842.0 - 762) / 842;
+            int lines = doc.AddTextMarkup(0, new Rect(90.0 / 595, y, 200.0 / 595, 1.0 / 842), MarkupKind.Highlight, Colors.Yellow);
+            int underline = doc.AddTextMarkup(0, new Rect(75.0 / 595, (842.0 - 727) / 842, 120.0 / 595, 0.5 / 842), MarkupKind.Underline, Colors.Blue);
+            check("resaltar y subrayar arrastrando a lo largo de la línea", lines >= 1 && underline >= 1, $"resaltado={lines} subrayado={underline}");
+        }
+        catch (Exception ex)
+        {
+            check("resaltar arrastrando", false, ex.Message);
+        }
+
+        RunReport0910Tests(folder, check);
+
+        // M5: permisos de un PDF restringido (el «protegido.pdf» de las pruebas no permite copiar)
+        try
+        {
+            using var user = PdfDocument.Open(P("protegido.pdf"), "Prueba123");
+            using var owner = PdfDocument.Open(P("protegido.pdf"), "Duena456");
+            check("PDF restringido: se leen sus permisos", user.Permissions is { Copy: false, Restricted: true } && !owner.Permissions.Restricted,
+                $"usuario={user.Permissions} propietario={owner.Permissions}");
+        }
+        catch (Exception ex)
+        {
+            check("PDF restringido: permisos", false, ex.Message);
+        }
+
+        // M9: las notas, formas y dibujos llevan su apariencia (/AP) para que los vean otros lectores
+        try
+        {
+            string text = System.Text.Encoding.Latin1.GetString(File.ReadAllBytes(P("comentarios.pdf")));
+            int annots = System.Text.RegularExpressions.Regex.Matches(text, @"/Subtype\s*/(Text|Square|Circle|Ink)\b").Count;
+            int withAp = System.Text.RegularExpressions.Regex.Matches(text, @"/AP\s*<<").Count;
+            check("comentarios con apariencia (/AP)", annots > 0 && withAp >= annots, $"anotaciones={annots} con /AP={withAp}");
+        }
+        catch (Exception ex)
+        {
+            check("comentarios con apariencia", false, ex.Message);
+        }
+
+        // M8: imprimir en vectores, a «Microsoft Print to PDF» dejando el resultado en un archivo
+        try
+        {
+            string? printer = null;
+            string? why = null;
+            try
+            {
+                using var server = new System.Printing.LocalPrintServer();
+                printer = server.GetPrintQueues().Select(q => q.FullName)
+                    .FirstOrDefault(n => n.Equals("Microsoft Print to PDF", StringComparison.OrdinalIgnoreCase));
+                if (printer is null) why = "no está «Microsoft Print to PDF»";
+            }
+            catch (Exception ex)
+            {
+                why = "el servicio de impresión (Cola de impresión) no responde: " + ex.Message;
+            }
+            if (printer is null) check($"impresión en vectores (OMITIDA: {why})", true, "");
+            else
+            {
+                string output = P("impreso_vectores.pdf");
+                if (File.Exists(output)) File.Delete(output);
+                using var source = PdfDocument.Open(P("muestra.pdf"));
+                var pages = Enumerable.Range(0, source.PageCount).ToList();
+                bool sent;
+                using (var copy = source.CreatePrintCopy()!)
+                    sent = VectorPrinter.Print(copy, printer, null, pages, true, "Pliego autoprueba", output);
+                PdfDocument? printed = null;
+                long size = 0;
+                for (int i = 0; sent && i < 80 && printed is null; i++)
+                {
+                    Thread.Sleep(500);
+                    try
+                    {
+                        if (!File.Exists(output) || (size = new FileInfo(output).Length) == 0) continue;
+                        var candidate = PdfDocument.Open(output);
+                        if (candidate.PageCount == pages.Count) printed = candidate;
+                        else candidate.Dispose();
+                    }
+                    catch (Exception)
+                    {
+                        // la cola de impresión aún lo está escribiendo
+                    }
+                }
+                using (printed)
+                {
+                    var look = printed?.RenderPage(0, 400, 566);
+                    check("impresión en vectores (Microsoft Print to PDF)",
+                        sent && printed is not null && size < 150_000L * pages.Count && look is not null && InkIn(look, 0, 0, 1, 1) > 100,
+                        $"enviado={sent} páginas={printed?.PageCount}/{pages.Count} tamaño={size / 1024} KB");
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            check("impresión en vectores", false, ex.Message);
+        }
+
+        // A2/A3: editar una línea con fuente incrustada «a trozos» añadiendo letras que no tiene, y añadir texto con
+        // símbolos y chino: nada debe salir como «ÿ» ni como cuadros, y lo que ya estaba no se puede perder
+        string multi = Sample(folder, "multialfabeto.pdf");
+        if (File.Exists(multi))
+        {
+            try
+            {
+                string output = P("R_edicion_multialfabeto.pdf");
+                string wanted = "Símbolos: → ✓ ✗ Жизнь ÷ ½ ß Ж æ € 中文";
+                using (var doc = PdfDocument.Open(multi))
+                {
+                    var block = doc.GetTextBlocks(0).First(b => b.Text.Contains("Símbolos"));
+                    var layout = new TextLayout(wanted, block.Origin, block.Width + 200, block.FontSize, block.LineSpacing, block.Family,
+                        block.Bold, block.Italic, block.Color, block.Align, block.Ux, block.Uy, SystemFamily: block.InstalledFamily,
+                        KeepOriginalFont: true, OriginalObjectIndex: block.MainObjectIndex, OriginalChars: block.OriginalChars,
+                        OriginalFontName: block.OriginalFontName);
+                    doc.ReplaceTextBlock(0, block.ObjectIndices, layout);
+                    doc.AddText(0, 0.12, 0.5, "Añadido: Ж ✓ → 中文 €", 12, FontChoice.Sans, false);
+                    doc.Save(output);
+                }
+                using var again = PdfDocument.Open(output);
+                string text = again.GetPageText(0).Replace("\r", "").Replace("\n", " ");
+                var missing = PdfResourceCheck.MissingFonts(File.ReadAllBytes(output));
+                bool kept = wanted.Split(' ').All(w => text.Contains(w));
+                bool clean = !text.Contains('\uFFFE') && !text.Contains('\uFFFD') && text.Contains("✓ ✗");
+                check("editar texto con letras que la fuente no tiene: no se pierde nada", kept && clean && !text.Contains('ÿ') && missing.Count == 0,
+                    $"texto='{text.Substring(0, Math.Min(140, text.Length))}' {string.Join(",", missing)}");
+                check("añadir texto con símbolos y chino", text.Contains("Ж") && text.Contains("✓") && text.Contains("中文") && text.Contains("→"),
+                    $"texto='{text.Substring(0, Math.Min(140, text.Length))}'");
+                var look = again.RenderPage(0, 595, 842)!;
+                check("editar texto multialfabeto: se ve", InkIn(look, 0.1, 0.08, 0.7, 0.14) > 200, $"tinta={InkIn(look, 0.1, 0.08, 0.7, 0.14)}");
+            }
+            catch (Exception ex)
+            {
+                check("editar texto multialfabeto", false, ex.GetType().Name + ": " + ex.Message);
+            }
         }
     }
 

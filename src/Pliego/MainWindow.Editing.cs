@@ -325,6 +325,7 @@ public partial class MainWindow
 
     private void Handwriting_Click(object sender, RoutedEventArgs e)
     {
+        if (!CheckAllowed(DocAction.Modify)) return;
         var image = AskHandwriting();
         if (image is null) return;
         _pendingImage = image;
@@ -380,7 +381,7 @@ public partial class MainWindow
 
     private void SignCertificate_Click(object sender, RoutedEventArgs e)
     {
-        if (_doc is null || !ConfirmSignModified()) return;
+        if (_doc is null || !CheckAllowed(DocAction.Sign) || !ConfirmSignModified()) return;
         StartSigning(null, 0, 0);
     }
 

@@ -39,15 +39,46 @@ public sealed partial class PdfDocument
             {
                 var box = PageRect(page, area);
                 int count = FPDFText_CountChars(textPage);
-                var selected = new List<int>();
+                var boxes = new (double L, double R, double B, double T)?[count];
                 for (int i = 0; i < count; i++)
+                    if (FPDFText_GetCharBox(textPage, i, out double l, out double r, out double b, out double t) && (r - l > 0 || t - b > 0))
+                        boxes[i] = (l, r, b, t);
+
+                var selected = new List<int>();
+                if (box.Height < 14 || box.Width < 6)
                 {
-                    if (!FPDFText_GetCharBox(textPage, i, out double l, out double r, out double b, out double t)) continue;
-                    if (r - l <= 0 && t - b <= 0) continue;
-                    double cx = (l + r) / 2, cy = (b + t) / 2;
-                    if (box.Contains(cx, cy)) selected.Add(i);
+                    // Arrastre fino a lo largo de una línea (lo normal, como en Acrobat): de la letra donde empieza a la
+                    // letra donde acaba, aunque el ratón no pase justo por el centro de cada una
+                    double y = box.Top + box.Height / 2;
+                    int first = Nearest(box.Left, y), last = Nearest(box.Right, y);
+                    if (first >= 0 && last >= 0)
+                        for (int i = Math.Min(first, last); i <= Math.Max(first, last); i++)
+                            if (boxes[i] is not null) selected.Add(i);
+                }
+                else
+                {
+                    // Rectángulo sobre varias líneas: todas las letras que toca (no hace falta cubrirlas enteras)
+                    for (int i = 0; i < count; i++)
+                        if (boxes[i] is { } c && c.R >= box.Left && c.L <= box.Right && c.T >= box.Top && c.B <= box.Bottom)
+                            selected.Add(i);
                 }
                 if (selected.Count == 0) return 0;
+
+                // Letra más cercana a un punto (como mucho a 12 puntos), dando más peso a la distancia vertical
+                int Nearest(double x, double y)
+                {
+                    int best = -1;
+                    double bestDistance = double.MaxValue;
+                    for (int i = 0; i < count; i++)
+                    {
+                        if (boxes[i] is not { } c) continue;
+                        double dx = x < c.L ? c.L - x : x > c.R ? x - c.R : 0;
+                        double dy = y < c.B ? c.B - y : y > c.T ? y - c.T : 0;
+                        double distance = dx + dy * 3;
+                        if (distance < bestDistance) { bestDistance = distance; best = i; }
+                    }
+                    return bestDistance <= 12 ? best : -1;
+                }
 
                 // Tramos seguidos de caracteres (se toleran los espacios entre palabras)
                 var rects = new List<(double L, double T, double R, double B)>();
@@ -129,6 +160,12 @@ public sealed partial class PdfDocument
                     FPDFAnnot_SetStringValue(annot, "Contents", text);
                     FPDFAnnot_SetStringValue(annot, "T", Author);
                     FPDFAnnot_SetFlags(annot, FlagPrint | FlagNoZoom | FlagNoRotate);
+                    // Icono de nota (hoja con líneas) para los lectores e impresoras que no lo dibujan solos
+                    double x = rect.Left, y = rect.Bottom;
+                    SetAppearance(annot,
+                        $"q {Rgb(color)} rg 0.25 0.25 0.25 RG 0.8 w {N(x + 1)} {N(y + 1)} 18 18 re B " +
+                        $"0.25 0.25 0.25 RG 0.9 w {N(x + 4)} {N(y + 14)} m {N(x + 16)} {N(y + 14)} l {N(x + 4)} {N(y + 10)} m {N(x + 16)} {N(y + 10)} l " +
+                        $"{N(x + 4)} {N(y + 6)} m {N(x + 12)} {N(y + 6)} l S Q");
                 }
                 finally
                 {
@@ -164,6 +201,10 @@ public sealed partial class PdfDocument
                     FPDFAnnot_SetBorder(annot, 0, 0, width);
                     FPDFAnnot_SetFlags(annot, FlagPrint);
                     FPDFAnnot_SetStringValue(annot, "T", Author);
+                    double h = width / 2.0, l = rect.Left + h, b = rect.Bottom + h, w = rect.Right - rect.Left - width, hgt = rect.Top - rect.Bottom - width;
+                    SetAppearance(annot, kind == ShapeKind.Ellipse
+                        ? $"q {Rgb(color)} RG {N(width)} w {Ellipse(l, b, w, hgt)} S Q"
+                        : $"q {Rgb(color)} RG {N(width)} w {N(l)} {N(b)} {N(w)} {N(hgt)} re S Q");
                 }
                 finally
                 {
@@ -175,6 +216,37 @@ public sealed partial class PdfDocument
             {
                 FPDF_ClosePage(page);
             }
+        }
+    }
+
+    private static string N(double v) => v.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
+    private static string Rgb(Color c) => $"{N(c.R / 255.0)} {N(c.G / 255.0)} {N(c.B / 255.0)}";
+
+    /// <summary>Elipse con cuatro curvas de Bézier, dentro del rectángulo dado.</summary>
+    private static string Ellipse(double x, double y, double w, double h)
+    {
+        const double k = 0.5523;
+        double cx = x + w / 2, cy = y + h / 2, rx = w / 2, ry = h / 2;
+        return $"{N(cx + rx)} {N(cy)} m " +
+               $"{N(cx + rx)} {N(cy + k * ry)} {N(cx + k * rx)} {N(cy + ry)} {N(cx)} {N(cy + ry)} c " +
+               $"{N(cx - k * rx)} {N(cy + ry)} {N(cx - rx)} {N(cy + k * ry)} {N(cx - rx)} {N(cy)} c " +
+               $"{N(cx - rx)} {N(cy - k * ry)} {N(cx - k * rx)} {N(cy - ry)} {N(cx)} {N(cy - ry)} c " +
+               $"{N(cx + k * rx)} {N(cy - ry)} {N(cx + rx)} {N(cy - k * ry)} {N(cx + rx)} {N(cy)} c";
+    }
+
+    /// <summary>
+    /// Guarda cómo se dibuja la anotación (/AP). Pliego y Acrobat la dibujan aunque no la tenga, pero otros lectores,
+    /// navegadores e impresoras no: sin ella, las notas y las formas no aparecen.
+    /// </summary>
+    private static void SetAppearance(IntPtr annot, string content)
+    {
+        try
+        {
+            FPDFAnnot_SetAP(annot, 0, content);
+        }
+        catch (Exception ex)
+        {
+            Logger.Error(ex, "Apariencia de la anotación");
         }
     }
 
@@ -206,6 +278,9 @@ public sealed partial class PdfDocument
                     FPDFAnnot_SetBorder(annot, 0, 0, width);
                     FPDFAnnot_SetFlags(annot, FlagPrint);
                     FPDFAnnot_SetStringValue(annot, "T", Author);
+                    var path = new System.Text.StringBuilder($"q {Rgb(color)} RG {N(width)} w 1 J 1 j {N(pdf[0].X)} {N(pdf[0].Y)} m ");
+                    foreach (var point in pdf.Skip(1)) path.Append($"{N(point.X)} {N(point.Y)} l ");
+                    SetAppearance(annot, path.Append("S Q").ToString());
                 }
                 finally
                 {

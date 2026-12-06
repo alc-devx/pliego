@@ -101,7 +101,14 @@ public sealed partial class PdfDocument : IDisposable
     public static PdfDocument Open(string path, string? password = null)
     {
         byte[] bytes = File.ReadAllBytes(path);
-        var doc = OpenBytes(bytes, password, Path.GetFullPath(path));
+        // Recursos compartidos entre páginas: se separan antes de editar (ver PdfResourceUnsharer)
+        byte[] working = bytes;
+        if (password is null)
+        {
+            try { working = Low.PdfResourceUnsharer.Unshare(bytes) ?? bytes; }
+            catch (Exception ex) { Logger.Info("No se separaron los recursos de las páginas: " + ex.Message); }
+        }
+        var doc = OpenBytes(working, password, Path.GetFullPath(path));
         doc.OriginalBytes = bytes;
         return doc;
     }
@@ -133,6 +140,28 @@ public sealed partial class PdfDocument : IDisposable
                 throw new PdfOpenException(error);
             }
             return new PdfDocument(doc, buffer, path) { Password = password };
+        }
+    }
+
+    /// <summary>Lo que el autor de un PDF protegido permite hacer (sin la contraseña de propietario).</summary>
+    public sealed record DocPermissions(bool Print, bool Modify, bool Copy, bool Annotate, bool FillForms)
+    {
+        public bool Restricted => !(Print && Modify && Copy && Annotate && FillForms);
+    }
+
+    public DocPermissions Permissions
+    {
+        get
+        {
+            lock (Sync)
+            {
+                ThrowIfDisposed();
+                // Sin cifrar no hay restricciones (y un documento nuevo, sin leer de archivo, daría 0: «nada permitido»)
+                if (FPDF_GetSecurityHandlerRevision(_doc) < 0) return new DocPermissions(true, true, true, true, true);
+                uint p = FPDF_GetDocPermissions(_doc);
+                return new DocPermissions(Print: (p & 4) != 0, Modify: (p & 8) != 0, Copy: (p & 16) != 0,
+                    Annotate: (p & 32) != 0, FillForms: (p & 256) != 0 || (p & 32) != 0);
+            }
         }
     }
 
@@ -315,19 +344,91 @@ public sealed partial class PdfDocument : IDisposable
         }
     }
 
-    /// <summary>Inserta todas las páginas de otro PDF en la posición indicada. Devuelve cuántas.</summary>
+    /// <summary>
+    /// Inserta todas las páginas de otro PDF en la posición indicada. Devuelve cuántas.
+    /// IMPORTANTE: después hay que llamar a <see cref="CompleteImports"/> antes de dibujar nada (ver allí).
+    /// </summary>
     public int InsertDocument(string path, int insertIndex, string? password)
     {
         using var other = Open(path, password);
+        // Copiar las páginas a otro documento las dejaría sin protección: si su autor no permite copiar ni modificar, no
+        if (other.Permissions is { Restricted: true } rights && (!rights.Copy || !rights.Modify))
+            throw new InvalidOperationException($"El autor de «{Path.GetFileName(path)}» no permite copiar ni modificar su contenido, " +
+                                                "así que sus páginas no se pueden pasar a otro documento.");
         lock (Sync)
         {
             ThrowIfDisposed();
             int count = FPDF_GetPageCount(other._doc);
             if (FPDF_ImportPages(_doc, other._doc, null, insertIndex) == 0)
                 throw new InvalidOperationException($"No se pudieron importar las páginas de «{Path.GetFileName(path)}».");
+            for (int i = 0; i < _pendingImports.Count; i++)
+                if (_pendingImports[i].PageOffset >= insertIndex)
+                    _pendingImports[i] = _pendingImports[i] with { PageOffset = _pendingImports[i].PageOffset + count };
+            _pendingImports.Add(new Low.ImportedPdf(other.OriginalBytes ?? Array.Empty<byte>(), insertIndex, count,
+                Path.GetFileNameWithoutExtension(path)));
             Touch();
             return count;
         }
+    }
+
+    private readonly List<Low.ImportedPdf> _pendingImports = new();
+
+    /// <summary>
+    /// Termina de insertar PDF: PDFium copia las páginas pero deja sueltos sus campos de formulario (y se cae al
+    /// dibujarlos), sin destino los enlaces internos y sin marcadores. Se reconstruyen (ver PdfImportFixer) y se
+    /// devuelve el documento nuevo que sustituye a este, o null si no hacía falta. Si no se puede reconstruir, los
+    /// campos se funden en la página (se ven igual, pero ya no se rellenan) para que nunca se caiga.
+    /// </summary>
+    public PdfDocument? CompleteImports(bool bookmarks)
+    {
+        List<Low.ImportedPdf> sources;
+        lock (Sync)
+        {
+            ThrowIfDisposed();
+            if (_pendingImports.Count == 0) return null;
+            sources = _pendingImports.ToList();
+            _pendingImports.Clear();
+        }
+        byte[]? result;
+        try
+        {
+            result = Low.PdfImportFixer.Fix(SaveToBytes(), sources, bookmarks);
+        }
+        catch (Exception ex)
+        {
+            Logger.Error(ex, "No se pudieron reconstruir los campos, enlaces y marcadores de los PDF insertados");
+            result = FlattenImportedPages(sources) ? SaveToBytes() : null;
+        }
+        if (result is null) return null;
+        var doc = OpenBytes(result, Password, FilePath);
+        doc.OriginalBytes = OriginalBytes;
+        doc.IsModified = true;
+        return doc;
+    }
+
+    private bool FlattenImportedPages(IEnumerable<Low.ImportedPdf> sources)
+    {
+        bool any = false;
+        lock (Sync)
+        {
+            ThrowIfDisposed();
+            int total = FPDF_GetPageCount(_doc);
+            foreach (var source in sources)
+                for (int i = source.PageOffset; i < source.PageOffset + source.PageCount && i < total; i++)
+                {
+                    IntPtr page = FPDF_LoadPage(_doc, i);
+                    if (page == IntPtr.Zero) continue;
+                    try
+                    {
+                        any |= FPDFPage_Flatten(page, 0) == 1;
+                    }
+                    finally
+                    {
+                        FPDF_ClosePage(page);
+                    }
+                }
+        }
+        return any;
     }
 
     /// <summary>Guarda las páginas indicadas en un PDF nuevo.</summary>

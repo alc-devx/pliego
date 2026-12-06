@@ -95,7 +95,7 @@ public partial class MainWindow
 
             case FormFieldKind.CheckBox:
             case FormFieldKind.RadioButton:
-                PushUndo();
+                PushUndo(DocAction.FillForms);
                 Guard("No se pudo marcar la casilla.", () =>
                 {
                     _doc.ClickField(page.Index, field.AnnotIndex);
@@ -136,7 +136,7 @@ public partial class MainWindow
             var item = new MenuItem { Header = field.Options[i], IsCheckable = true, IsChecked = i == field.SelectedOption };
             item.Click += (_, _) =>
             {
-                PushUndo();
+                PushUndo(DocAction.FillForms);
                 Guard("No se pudo elegir la opción.", () =>
                 {
                     _doc!.SelectFieldOption(page.Index, field.AnnotIndex, index);
@@ -180,7 +180,9 @@ public partial class MainWindow
             box.Focus();
             box.SelectAll();
         }, System.Windows.Threading.DispatcherPriority.Input);
-        SetStatus($"Escribe en «{FieldLabel(field)}». Intro: guardar · Tab: siguiente campo · Esc: cancelar.");
+        SetStatus(field.Multiline
+            ? $"Escribe en «{FieldLabel(field)}». Intro: nueva línea · Tab: guardar y pasar al siguiente campo · Esc: cancelar."
+            : $"Escribe en «{FieldLabel(field)}». Intro: guardar · Tab: siguiente campo · Esc: cancelar.");
     }
 
     private void PositionFormEditor()
@@ -245,7 +247,7 @@ public partial class MainWindow
         string text = editor.Box.Text;
         CloseFormEditor();
         if (text == editor.Field.Value) return;
-        PushUndo();
+        PushUndo(DocAction.FillForms);
         Guard("No se pudo escribir en el campo.", () =>
         {
             _doc.SetFieldText(editor.Page.Index, editor.Field.AnnotIndex, text);

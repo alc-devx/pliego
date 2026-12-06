@@ -14,7 +14,7 @@ namespace Pliego;
 public partial class MainWindow : Window
 {
     private const string PdfFilter = "Documentos PDF (*.pdf)|*.pdf|Todos los archivos (*.*)|*.*";
-    private const double PageMargin = 8;          // margen arriba y abajo de cada página (igual que en el XAML)
+    private const double PageMargin = 10;         // margen arriba y abajo de cada página (igual que Margin="0,10,0,10" en el XAML)
     private const double MinZoom = 0.1;
     private const double MaxZoom = 6.0;
     private const double MaxRenderPixels = 36_000_000;
@@ -73,10 +73,48 @@ public partial class MainWindow : Window
 
     private void OpenFile(string path)
     {
+        if (ActivateIfOpenElsewhere(path, _doc?.FilePath))
+        {
+            SetStatus($"«{Path.GetFileName(path)}» ya está abierto en otra ventana de Pliego: se ha traído al frente.");
+            return;
+        }
         var doc = TryOpenWithPassword(path);
         if (doc is null) return;
         SetDocument(doc);
         int signatures = doc.SignatureCount;
+        if (doc.Permissions is { Restricted: true } rights)
+        {
+            var denied = new List<string>();
+            if (!rights.Print) denied.Add("imprimir");
+            if (!rights.Copy) denied.Add("copiar el texto");
+            if (!rights.Modify) denied.Add("modificarlo");
+            if (!rights.Annotate) denied.Add("añadir comentarios");
+            string list = string.Join(", ", denied);
+            SetStatus($"Abierto: {path} — el autor de este PDF no permite {list}.");
+            if (MessageBox.Show(this, $"El autor de este PDF lo ha protegido y no permite {list}.\n\n" +
+                                      "Pliego respeta esas restricciones, como Acrobat.\n\n¿Tienes la contraseña de propietario para quitarlas?",
+                    "PDF con restricciones", MessageBoxButton.YesNo, MessageBoxImage.Information) != MessageBoxResult.Yes)
+                return;
+            string? owner = InputDialog.Ask(this, "Contraseña de propietario", "Contraseña de propietario del PDF:", isPassword: true);
+            if (string.IsNullOrEmpty(owner)) return;
+            try
+            {
+                var full = PdfDocument.Open(path, owner);
+                if (full.Permissions.Restricted)
+                {
+                    full.Dispose();
+                    MessageBox.Show(this, "Esa no es la contraseña de propietario. El documento sigue con sus restricciones.", "Pliego");
+                    return;
+                }
+                SetDocument(full);
+                SetStatus($"Abierto: {path} — con la contraseña de propietario: sin restricciones.");
+            }
+            catch (PdfOpenException)
+            {
+                MessageBox.Show(this, "Esa no es la contraseña de propietario. El documento sigue con sus restricciones.", "Pliego");
+            }
+            return;
+        }
         SetStatus(signatures > 0
             ? $"Abierto: {path} — tiene {signatures} firma(s) digital(es). Míralas en Firmar → Ver firmas."
             : _documentHasForm
@@ -200,6 +238,7 @@ public partial class MainWindow : Window
         }
 
         UpdateTitle();
+        RecentFiles.Add(path);
         SetStatus($"Guardado: {path}");
         return true;
     }
@@ -223,6 +262,7 @@ public partial class MainWindow : Window
         _searchCts?.Cancel();
         _doc?.Dispose();
         _doc = null;
+        ReleaseOpenSignal();
     }
 
     /// <summary>Si hay cambios sin guardar, pregunta. Devuelve false si el usuario cancela.</summary>
@@ -253,14 +293,23 @@ public partial class MainWindow : Window
         };
         if (dialog.ShowDialog(this) != true) return;
 
-        var files = dialog.FileNames.OrderBy(f => Path.GetFileName(f), StringComparer.CurrentCultureIgnoreCase).ToArray();
+        var sorted = dialog.FileNames.OrderBy(f => Path.GetFileName(f), StringComparer.CurrentCultureIgnoreCase).ToList();
+        var ordered = MergeOrderDialog.Ask(this, sorted, MergeWarning(sorted));
+        if (ordered is null) return;
+        var files = ordered.ToArray();
         var doc = PdfDocument.CreateEmpty();
         try
         {
             int at = 0;
             using (new WaitCursor())
+            {
                 foreach (var file in files)
+                {
+                    Logger.Info($"Combinar: añadiendo «{Path.GetFileName(file)}»");
                     at += InsertPdfFile(doc, file, at);
+                }
+                doc = FinishImports(doc, bookmarks: true);
+            }
         }
         catch (Exception ex)
         {
@@ -275,7 +324,33 @@ public partial class MainWindow : Window
             return;
         }
         SetDocument(doc);
-        SetStatus($"{files.Length} archivos combinados (orden alfabético). Puedes reordenar páginas y después guardar.");
+        SetStatus($"{files.Length} archivos combinados. Puedes reordenar páginas y después guardar.");
+    }
+
+    /// <summary>
+    /// Al combinar se conservan formularios, enlaces internos y marcadores; las firmas digitales no pueden pasar
+    /// (el resultado es otro documento): se avisa antes para que nadie se lleve la sorpresa.
+    /// </summary>
+    private static string? MergeWarning(IEnumerable<string> files)
+    {
+        bool signed = false;
+        foreach (string file in files)
+        {
+            try
+            {
+                string text = System.Text.Encoding.Latin1.GetString(File.ReadAllBytes(file));
+                signed |= text.Contains("/ByteRange", StringComparison.Ordinal);
+            }
+            catch (Exception)
+            {
+                // se avisará al abrirlo
+            }
+        }
+        // Los formularios, los enlaces internos y los marcadores se conservan (ver PdfImportFixer); las firmas no
+        return signed
+            ? "Atención: las firmas digitales no pasan al documento combinado (sería un documento nuevo, sin firmar). " +
+              "Si hace falta, fírmalo de nuevo después de combinar."
+            : null;
     }
 
     private async void NewFromImages_Click(object sender, RoutedEventArgs e)
@@ -530,6 +605,8 @@ public partial class MainWindow : Window
     private void UpdateCurrentPageFromScroll()
     {
         if (_pages.Count == 0) return;
+        if (_pinnedPage is int pinned && pinned < _pages.Count && Math.Abs(Viewer.VerticalOffset - _pinnedOffset) < 2) return;
+        _pinnedPage = null;
 
         int index;
         if (Viewer.ScrollableHeight > 0 && Viewer.VerticalOffset >= Viewer.ScrollableHeight - 1)
@@ -748,11 +825,31 @@ public partial class MainWindow : Window
         {
             int inserted = 0;
             using (new WaitCursor())
+            {
                 foreach (var file in SortByName(dialog.FileNames))
                     inserted += InsertPdfFile(_doc, file, at + inserted);
+                FinishImports(_doc, bookmarks: false);
+            }
             AfterEdit(at, Enumerable.Range(at, inserted));
             SetStatus($"{inserted} páginas insertadas.");
         });
+    }
+
+    /// <summary>
+    /// Después de insertar PDF y antes de dibujar: reconstruye campos, enlaces y marcadores (ver
+    /// PdfDocument.CompleteImports). Si el documento es el abierto, lo sustituye. Devuelve el documento que queda.
+    /// </summary>
+    private PdfDocument FinishImports(PdfDocument doc, bool bookmarks)
+    {
+        var rebuilt = doc.CompleteImports(bookmarks);
+        if (rebuilt is null) return doc;
+        if (ReferenceEquals(doc, _doc))
+        {
+            _doc = rebuilt;
+            _blockCache.Clear();
+        }
+        doc.Dispose();
+        return rebuilt;
     }
 
     /// <summary>Inserta un PDF pidiendo contraseña si hace falta. Devuelve las páginas insertadas.</summary>
@@ -786,7 +883,7 @@ public partial class MainWindow : Window
         if (added > 0)
         {
             AfterEdit(at, Enumerable.Range(at, added));
-            SetStatus($"{added} imágenes insertadas.");
+            SetStatus(added == 1 ? "1 página insertada desde la imagen." : $"{added} páginas insertadas desde las imágenes.");
         }
     }
 
@@ -801,7 +898,13 @@ public partial class MainWindow : Window
             {
                 try
                 {
-                    prepared.Add(await Task.Run(() => ImageImport.Prepare(file)));
+                    // Un TIFF de escáner puede traer varias páginas: se insertan todas
+                    int pages = await Task.Run(() => ImageImport.PageCount(file));
+                    for (int page = 0; page < pages; page++)
+                    {
+                        int current = page;
+                        prepared.Add(await Task.Run(() => ImageImport.Prepare(file, current)));
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -831,7 +934,7 @@ public partial class MainWindow : Window
 
     private void Extract_Click(object sender, RoutedEventArgs e)
     {
-        if (_doc is null) return;
+        if (_doc is null || !CheckAllowed(DocAction.Copy)) return;
         var selected = GetSelectedPages();
         string baseName = Path.GetFileNameWithoutExtension(_doc.DisplayName);
         var dialog = new SaveFileDialog
@@ -1006,6 +1109,22 @@ public partial class MainWindow : Window
 
         double y = GetSlotTop(hit.PageIndex) + PageMargin + first.Y * page.DisplayHeight;
         Viewer.ScrollToVerticalOffset(Math.Max(0, y - Viewer.ViewportHeight / 3));
+        // Con páginas de tamaños distintos la posición calculada puede no coincidir con la real: se corrige con la
+        // posición de la página ya dibujada y el resultado queda en el tercio superior de la vista
+        try
+        {
+            Viewer.UpdateLayout();
+            if (PageList.ItemContainerGenerator.ContainerFromIndex(hit.PageIndex) is FrameworkElement container)
+            {
+                double top = container.TransformToAncestor(Viewer).Transform(new Point(0, 0)).Y + Viewer.VerticalOffset;
+                double target = top + PageMargin + first.Y * page.DisplayHeight;
+                if (Math.Abs(target - y) > 1) Viewer.ScrollToVerticalOffset(Math.Max(0, target - Viewer.ViewportHeight / 3));
+            }
+        }
+        catch (InvalidOperationException)
+        {
+            // la página aún no está en pantalla: vale la posición calculada
+        }
 
         if (Viewer.ScrollableWidth > 0)
         {
@@ -1015,7 +1134,22 @@ public partial class MainWindow : Window
         }
 
         SearchInfo.Text = $"{_hitIndex + 1} de {_hits.Count}";
+
+        // El contador de páginas dice la página del resultado (arriba de la vista aún se ve la anterior) hasta que
+        // se desplace la vista a mano
+        Viewer.UpdateLayout();
+        _pinnedPage = hit.PageIndex;
+        _pinnedOffset = Viewer.VerticalOffset;
+        if (_currentPage != hit.PageIndex)
+        {
+            _currentPage = hit.PageIndex;
+            UpdatePageInfo();
+            ThumbList.ScrollIntoView(_pages[hit.PageIndex]);
+        }
     }
+
+    private int? _pinnedPage;
+    private double _pinnedOffset;
 
     private void ClearSearch()
     {
@@ -1059,7 +1193,12 @@ public partial class MainWindow : Window
         }
 
         bool insert = false;
-        if (_doc is not null)
+        if (_doc is not null && !Allowed(DocAction.Modify))
+        {
+            // PDF protegido que no se puede modificar: no se le pueden añadir páginas, se abren aparte
+            if (!ConfirmDiscard()) return;
+        }
+        else if (_doc is not null)
         {
             var answer = MessageBox.Show(this,
                 "¿Añadir los archivos al final del documento actual?\n\nSí: añadirlos al documento abierto.\nNo: abrirlos como documento nuevo.",
@@ -1077,8 +1216,11 @@ public partial class MainWindow : Window
                 int at = _pages.Count;
                 int added = 0;
                 using (new WaitCursor())
+                {
                     foreach (var pdf in pdfs)
                         added += InsertPdfFile(_doc, pdf, at + added);
+                    FinishImports(_doc, bookmarks: false);
+                }
                 added += await InsertImagesAsync(_doc, images, at + added);
                 AfterEdit(at, Enumerable.Range(at, added));
                 SetStatus($"{added} páginas añadidas.");
@@ -1094,8 +1236,11 @@ public partial class MainWindow : Window
             var doc = PdfDocument.CreateEmpty();
             int count = 0;
             using (new WaitCursor())
+            {
                 foreach (var pdf in pdfs)
                     count += InsertPdfFile(doc, pdf, count);
+                doc = FinishImports(doc, bookmarks: true);
+            }
             count += await InsertImagesAsync(doc, images, count);
             if (count == 0)
             {
@@ -1241,16 +1386,29 @@ public partial class MainWindow : Window
         CommentTab.IsEnabled = hasDoc;
         ViewTab.IsEnabled = hasDoc;
         SignToolBar.IsEnabled = hasDoc;
+        FillToolBar.IsEnabled = hasDoc;
         SignTabDoc.IsEnabled = hasDoc;
         EditToolBar.IsEnabled = hasDoc;
         UpdateUndoButtons();
         WelcomePanel.Visibility = hasDoc ? Visibility.Collapsed : Visibility.Visible;
         if (!hasDoc) ShowRecentFiles();
-        BtnPrint.IsEnabled = hasDoc;
-        MenuPrint.IsEnabled = hasDoc;
+        // PDF protegido por su autor (sin la contraseña de propietario): se respeta lo que no permite, como Acrobat
+        var rights = _doc?.Permissions;
+        BtnPrint.IsEnabled = hasDoc && rights?.Print != false;
+        MenuPrint.IsEnabled = hasDoc && rights?.Print != false;
+        if (rights is { Modify: false })
+        {
+            EditTab.IsEnabled = false;
+            EditToolBar.IsEnabled = false;
+            PageToolBar.IsEnabled = false;
+        }
+        if (rights is { Annotate: false }) CommentTab.IsEnabled = false;
         MenuExportImages.IsEnabled = hasDoc;
-        MenuExportWord.IsEnabled = hasDoc;
-        MenuProtect.IsEnabled = hasDoc;
+        MenuExportWord.IsEnabled = hasDoc && Allowed(DocAction.Copy);
+        MenuProtect.IsEnabled = hasDoc && Allowed(DocAction.Modify);
+        BtnHandwriting.IsEnabled = BtnHandwriting2.IsEnabled = hasDoc && Allowed(DocAction.Modify);
+        BtnSignCert.IsEnabled = BtnSignCert2.IsEnabled = hasDoc && Allowed(DocAction.Sign);
+        if (!Allowed(DocAction.Modify)) FillToolBar.IsEnabled = false;
         MenuCompare.IsEnabled = hasDoc;
         UpdateTitle();
         UpdatePageInfo();
@@ -1259,6 +1417,7 @@ public partial class MainWindow : Window
     private void UpdateTitle()
     {
         Title = _doc is null ? "Pliego" : $"{(_doc.IsModified ? "● " : "")}{_doc.DisplayName} — Pliego";
+        SyncOpenSignal();
     }
 
     private void UpdatePageInfo()
@@ -1274,6 +1433,7 @@ public partial class MainWindow : Window
 
     private void ShowError(string message, Exception? ex = null)
     {
+        if (ex is ActionNotAllowedException || ex?.InnerException is ActionNotAllowedException) return; // ya se dijo en la barra de estado
         if (ex is not null) Logger.Error(ex, message);
         string text = ex is null ? message : $"{message}\n\n{ex.Message}";
         MessageBox.Show(this, text, "Pliego", MessageBoxButton.OK, MessageBoxImage.Warning);

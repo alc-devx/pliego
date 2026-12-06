@@ -55,6 +55,12 @@ public partial class MainWindow
 
     private void ThumbList_Drop(object sender, DragEventArgs e)
     {
+        if (!Allowed(DocAction.Modify))
+        {
+            CheckAllowed(DocAction.Modify);
+            e.Handled = true;
+            return;
+        }
         if (_doc is null || e.Data.GetData(PageDragFormat) is not int[] pages || pages.Length == 0) return;
         e.Handled = true;
 
@@ -109,6 +115,11 @@ public partial class MainWindow
         Add("Insertar PDF después…", InsertPdf_Click);
         Add("Insertar imágenes después…", InsertImages_Click);
         Add("Imprimir…", Print_Click);
+        menu.Opened += (_, _) =>
+        {
+            foreach (var item in menu.Items.OfType<MenuItem>()) item.IsEnabled = true;
+            ApplyPermissions(menu, ThumbMenuAction);
+        };
         ThumbList.ContextMenu = menu;
     }
 
@@ -116,7 +127,7 @@ public partial class MainWindow
 
     private void Print_Click(object sender, RoutedEventArgs e)
     {
-        if (_doc is null) return;
+        if (_doc is null || !CheckAllowed(DocAction.Print)) return;
         CloseEditor(commit: true);
         var choice = PrintWindow.Ask(this, _doc, _pages.Count, _currentPage);
         if (choice is null) return;
@@ -146,25 +157,43 @@ public partial class MainWindow
                     Logger.Error(ex, "No se pudieron leer las capacidades de la impresora");
                 }
                 ticket.CopyCount = copiesByDriver;
-                var dialog = new PrintDialog { PrintQueue = queue, PrintTicket = ticket };
-                var paper = new Size(dialog.PrintableAreaWidth, dialog.PrintableAreaHeight);
 
                 // Si el controlador no sabe hacer copias, se mandan las páginas repetidas
                 var pages = new List<int>();
                 int repeat = copiesByDriver == choice.Copies ? 1 : choice.Copies;
                 for (int c = 0; c < repeat; c++) pages.AddRange(choice.Pages);
 
-                dialog.PrintDocument(new PdfPaginator(_doc, pages, paper, choice.Grayscale, choice.FitToPaper), _doc.DisplayName);
+                // En vectores (nítido y ligero), salvo que haga falta pasar a gris y la impresora no sepa,
+                // o que algún campo del formulario no se pueda dibujar así: entonces como imagen, como antes
+                bool vector = false;
+                if (!choice.Grayscale || ticket.OutputColor == System.Printing.OutputColor.Grayscale)
+                {
+                    using var copy = _doc.CreatePrintCopy();
+                    if (copy is not null)
+                    {
+                        vector = VectorPrinter.Print(copy, queue.FullName, VectorPrinter.DevModeFor(queue, ticket), pages, choice.FitToPaper, _doc.DisplayName);
+                    }
+                }
+                if (!vector)
+                {
+                    var dialog = new PrintDialog { PrintQueue = queue, PrintTicket = ticket };
+                    var paper = new Size(dialog.PrintableAreaWidth, dialog.PrintableAreaHeight);
+                    dialog.PrintDocument(new PdfPaginator(_doc, pages, paper, choice.Grayscale, choice.FitToPaper), _doc.DisplayName);
+                }
+                Logger.Info($"Impreso en {(vector ? "vectores" : "imagen")}: {Pages(pages.Count)} en «{queue.FullName}»");
             }
             SetStatus(PrintWindow.IsVirtual(choice.PrinterName)
-                ? $"Enviadas {choice.Pages.Count} páginas a «{choice.PrinterName}»."
-                : $"Enviadas {choice.Pages.Count} páginas{(choice.Copies > 1 ? $" ({choice.Copies} copias)" : "")} a la impresora «{choice.PrinterName}».");
+                ? $"{Sent(choice.Pages.Count)} a «{choice.PrinterName}»."
+                : $"{Sent(choice.Pages.Count)}{(choice.Copies > 1 ? $" ({choice.Copies} copias)" : "")} a la impresora «{choice.PrinterName}».");
         }
         catch (Exception ex)
         {
             ShowError("No se pudo imprimir.", ex);
         }
     }
+
+    private static string Pages(int n) => n == 1 ? "1 página" : $"{n} páginas";
+    private static string Sent(int n) => n == 1 ? "Enviada 1 página" : $"Enviadas {n} páginas";
 
     /// <summary>Paginador para imprimir: cada página se renderiza a 300 ppp y se ajusta al papel (girándola si conviene).</summary>
     private sealed class PdfPaginator : DocumentPaginator
@@ -272,7 +301,8 @@ public partial class MainWindow
         {
             var link = new Button
             {
-                Content = $"{Path.GetFileName(path)}   —   {Path.GetDirectoryName(path)}",
+                // «_» es la tecla de acceso en WPF: se duplica para que se vea tal cual («Ficha_de_cliente.pdf»)
+                Content = $"{Path.GetFileName(path)}   —   {Path.GetDirectoryName(path)}".Replace("_", "__"),
                 ToolTip = path,
                 HorizontalContentAlignment = HorizontalAlignment.Left,
                 Padding = new Thickness(10, 4, 10, 4),
@@ -307,7 +337,7 @@ public partial class MainWindow
         }
         foreach (var path in recent)
         {
-            var item = new MenuItem { Header = Path.GetFileName(path), ToolTip = path };
+            var item = new MenuItem { Header = Path.GetFileName(path).Replace("_", "__"), ToolTip = path };
             item.Click += (_, _) =>
             {
                 if (!ConfirmDiscard()) return;

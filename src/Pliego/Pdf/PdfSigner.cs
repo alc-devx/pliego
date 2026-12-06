@@ -423,6 +423,8 @@ public static class PdfSigner
         string date = local.ToString("dd/MM/yyyy HH:mm:ss", CultureInfo.InvariantCulture) + " (UTC" + offset + ")";
         string issuer = certificate.GetNameInfo(X509NameType.SimpleName, forIssuer: true);
 
+        // Fondo blanco: el sello se lee bien aunque se ponga encima de texto o de una línea del documento
+        content.Append($"q 1 1 1 rg 0 0 {F(width)} {F(height)} re f Q\n");
         if (imageRef is not null && hw is not null)
             HandwritingStamp();
         else if (request.Style == StampStyle.Formal)

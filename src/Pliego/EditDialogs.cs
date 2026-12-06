@@ -639,11 +639,15 @@ public sealed class SignaturesWindow : SmallDialog
         {
             index++;
             bool ok = check.IntegrityOk;
+            // Como Acrobat: verde solo si el documento está intacto Y el certificado es de confianza en este equipo;
+            // amarillo («validez desconocida») si está intacto pero falta la cadena del certificado; rojo si se modificó
+            bool unknown = ok && !check.CertificateTrusted;
             var card = new Border
             {
-                BorderBrush = ok ? Brushes.SeaGreen : Brushes.Firebrick,
+                BorderBrush = !ok ? Brushes.Firebrick : unknown ? Brushes.DarkGoldenrod : Brushes.SeaGreen,
                 BorderThickness = new Thickness(0, 0, 0, 0),
-                Background = ok ? new SolidColorBrush(Color.FromRgb(234, 246, 238)) : new SolidColorBrush(Color.FromRgb(252, 235, 235)),
+                Background = !ok ? new SolidColorBrush(Color.FromRgb(252, 235, 235))
+                    : unknown ? new SolidColorBrush(Color.FromRgb(253, 246, 222)) : new SolidColorBrush(Color.FromRgb(234, 246, 238)),
                 Padding = new Thickness(10),
                 Margin = new Thickness(0, 0, 0, 8),
                 MinWidth = 460,
@@ -652,7 +656,8 @@ public sealed class SignaturesWindow : SmallDialog
             var panel = new StackPanel();
             panel.Children.Add(new TextBlock
             {
-                Text = $"{(ok ? "✔" : "✖")}  Firma {index}: {check.Signer}",
+                Text = $"{(!ok ? "✖" : unknown ? "⚠" : "✔")}  Firma {index}: {check.Signer}" +
+                       (!ok ? "  (no válida)" : unknown ? "  (íntegra, validez del certificado desconocida)" : "  (válida)"),
                 FontWeight = FontWeights.SemiBold,
                 FontSize = 14
             });
@@ -749,3 +754,58 @@ public sealed class CertificatesWindow : SmallDialog
 
     public static void ShowFor(Window owner) => new CertificatesWindow { Owner = owner }.ShowDialog();
 }
+
+// =====================================================================
+//  Orden de los PDF al combinar
+// =====================================================================
+
+public sealed class MergeOrderDialog : SmallDialog
+{
+    private readonly ListBox _list = new() { Height = 220, MinWidth = 460 };
+
+    private MergeOrderDialog(IEnumerable<string> files, string? warning) : base("Combinar PDF")
+    {
+        Body.Children.Add(Label("Orden en el que se unirán (el de arriba va primero). Elige uno y muévelo con las flechas.", 0));
+        foreach (string file in files) _list.Items.Add(new ListBoxItem { Content = System.IO.Path.GetFileName(file), Tag = file, ToolTip = file });
+        _list.SelectedIndex = 0;
+        var row = new DockPanel();
+        var arrows = new StackPanel { Margin = new Thickness(8, 0, 0, 0) };
+        var up = new Button { Content = "▲ Subir", Padding = new Thickness(8, 2, 8, 2), Margin = new Thickness(0, 0, 0, 6) };
+        var down = new Button { Content = "▼ Bajar", Padding = new Thickness(8, 2, 8, 2) };
+        up.Click += (_, _) => Move(-1);
+        down.Click += (_, _) => Move(1);
+        arrows.Children.Add(up);
+        arrows.Children.Add(down);
+        DockPanel.SetDock(arrows, Dock.Right);
+        row.Children.Add(arrows);
+        row.Children.Add(_list);
+        Body.Children.Add(row);
+        if (warning is not null)
+            Body.Children.Add(new TextBlock
+            {
+                Text = warning, TextWrapping = TextWrapping.Wrap, MaxWidth = 520, Margin = new Thickness(0, 10, 0, 0),
+                Foreground = new SolidColorBrush(Color.FromRgb(0x8A, 0x5A, 0x00))
+            });
+        var ok = AddButton("Combinar", isDefault: true);
+        ok.Click += (_, _) => DialogResult = true;
+        AddButton("Cancelar", isCancel: true);
+    }
+
+    private void Move(int delta)
+    {
+        int i = _list.SelectedIndex, j = i + delta;
+        if (i < 0 || j < 0 || j >= _list.Items.Count) return;
+        var item = _list.Items[i];
+        _list.Items.RemoveAt(i);
+        _list.Items.Insert(j, item);
+        _list.SelectedIndex = j;
+    }
+
+    /// <summary>Los archivos en el orden elegido, o null si se cancela.</summary>
+    public static List<string>? Ask(Window owner, IEnumerable<string> files, string? warning)
+    {
+        var dialog = new MergeOrderDialog(files, warning) { Owner = owner };
+        return dialog.ShowDialog() == true ? dialog._list.Items.Cast<ListBoxItem>().Select(i => (string)i.Tag).ToList() : null;
+    }
+}
+

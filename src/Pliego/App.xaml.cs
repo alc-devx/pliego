@@ -17,8 +17,19 @@ public partial class App : Application
             return;
         }
 
+        if (e.Args.Length >= 3 && e.Args[0] == "--probar-combinar")
+        {
+            Shutdown(MergeProbe.Run(e.Args[1], e.Args.Skip(2).ToList()));
+            return;
+        }
+
         DispatcherUnhandledException += (_, args) =>
         {
+            if (args.Exception is ActionNotAllowedException)
+            {
+                args.Handled = true; // un PDF protegido que no permite esto: ya se dijo en la barra de estado
+                return;
+            }
             Logger.Error(args.Exception, "Error no controlado");
             MessageBox.Show($"Se produjo un error inesperado:\n\n{args.Exception.Message}\n\nSe ha guardado en el registro:\n{Logger.LogPath}",
                 "Pliego", MessageBoxButton.OK, MessageBoxImage.Error);
@@ -32,7 +43,14 @@ public partial class App : Application
             args.SetObserved();
         };
 
-        var window = new MainWindow(e.Args.FirstOrDefault(a => !a.StartsWith("--", StringComparison.Ordinal)));
+        string? file = e.Args.FirstOrDefault(a => !a.StartsWith("--", StringComparison.Ordinal));
+        // Ese PDF ya está abierto en otra ventana: se trae al frente y no se abre otra copia
+        if (file is not null && File.Exists(file) && Pliego.MainWindow.ActivateIfOpenElsewhere(file))
+        {
+            Shutdown(0);
+            return;
+        }
+        var window = new MainWindow(file);
         MainWindow = window;
         window.Show();
     }

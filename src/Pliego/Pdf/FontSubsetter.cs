@@ -22,11 +22,26 @@ public static class FontSubsetter
         foreach (char c in "€‚„…–—‘’“”•™‹›†‡‰ˆ˜·") yield return c;
     }
 
-    public static byte[] Subset(byte[] font, IEnumerable<char> characters)
+    private static int _counter;
+
+    /// <summary>
+    /// Etiqueta de 6 letras para el nombre del subconjunto («ABCDEF+Arial», como Word o Acrobat). Cada trozo
+    /// incrustado tiene un nombre distinto: si dos trozos de la misma fuente se llamaran igual, PDFium los confunde
+    /// y algunas letras salen cambiadas por otras.
+    /// </summary>
+    private static string NextTag()
+    {
+        int n = Interlocked.Increment(ref _counter) + Environment.TickCount % 10000 * 37;
+        var tag = new char[6];
+        for (int i = 0; i < 6; i++) { tag[i] = (char)('A' + Math.Abs(n % 26)); n /= 26; n += i * 7; }
+        return new string(tag);
+    }
+
+    public static byte[] Subset(byte[] font, IEnumerable<char> characters, int faceIndex = 0, string? familyName = null)
     {
         try
         {
-            return SubsetCore(font, characters) ?? font;
+            return SubsetCore(font, characters, faceIndex, familyName) ?? font;
         }
         catch (Exception ex)
         {
@@ -35,16 +50,25 @@ public static class FontSubsetter
         }
     }
 
-    private static byte[]? SubsetCore(byte[] font, IEnumerable<char> characters)
+    private static byte[]? SubsetCore(byte[] font, IEnumerable<char> characters, int faceIndex, string? familyName)
     {
         var span = font.AsSpan();
-        uint version = BinaryPrimitives.ReadUInt32BigEndian(span);
-        if (version != 0x00010000 && version != 0x74727565 /* 'true' */) return null; // OpenType CFF o colección
-        int numTables = BinaryPrimitives.ReadUInt16BigEndian(span[4..]);
+        // Colección (.ttc, como las fuentes chinas o japonesas de Windows): se toma la fuente pedida.
+        // Las tablas de una colección usan posiciones absolutas dentro del archivo, así que el resto vale igual.
+        int directory = 0;
+        if (BinaryPrimitives.ReadUInt32BigEndian(span) == 0x74746366 /* 'ttcf' */)
+        {
+            int fonts = (int)BinaryPrimitives.ReadUInt32BigEndian(span[8..]);
+            if (faceIndex < 0 || faceIndex >= fonts) return null;
+            directory = (int)BinaryPrimitives.ReadUInt32BigEndian(span[(12 + faceIndex * 4)..]);
+        }
+        uint version = BinaryPrimitives.ReadUInt32BigEndian(span[directory..]);
+        if (version != 0x00010000 && version != 0x74727565 /* 'true' */) return null; // OpenType CFF
+        int numTables = BinaryPrimitives.ReadUInt16BigEndian(span[(directory + 4)..]);
         var tables = new Dictionary<string, (int Offset, int Length)>(StringComparer.Ordinal);
         for (int i = 0; i < numTables; i++)
         {
-            int record = 12 + i * 16;
+            int record = directory + 12 + i * 16;
             string tag = System.Text.Encoding.ASCII.GetString(font, record, 4);
             int offset = (int)BinaryPrimitives.ReadUInt32BigEndian(span[(record + 8)..]);
             int length = (int)BinaryPrimitives.ReadUInt32BigEndian(span[(record + 12)..]);
@@ -127,6 +151,7 @@ public static class FontSubsetter
                 "hmtx" => newHmtx,
                 "cmap" => BuildCmap(charToOld.ToDictionary(p => p.Key, p => newId[p.Value])),
                 "post" => ShortPost(font, offset, length),
+                "name" when familyName is not null => BuildName(NextTag() + "+" + new string(familyName.Where(char.IsLetterOrDigit).ToArray()), familyName),
                 _ => font.AsSpan(offset, length).ToArray()
             };
         }
@@ -207,6 +232,33 @@ public static class FontSubsetter
             BinaryPrimitives.WriteUInt16BigEndian(sub[(starts + i * 2)..], (ushort)c);
             BinaryPrimitives.WriteUInt16BigEndian(sub[(deltas + i * 2)..], (ushort)delta);
             BinaryPrimitives.WriteUInt16BigEndian(sub[(ranges + i * 2)..], 0);
+        }
+        return table;
+    }
+
+    /// <summary>Tabla «name» mínima: familia, estilo, nombre completo y nombre PostScript (el que usa el PDF).</summary>
+    private static byte[] BuildName(string postScript, string family)
+    {
+        var names = new (int Id, string Text)[] { (1, family), (2, "Regular"), (3, postScript), (4, family), (6, postScript) };
+        var strings = names.Select(n => System.Text.Encoding.BigEndianUnicode.GetBytes(n.Text)).ToArray();
+        int count = names.Length, stringOffset = 6 + 12 * count;
+        var table = new byte[stringOffset + strings.Sum(b => b.Length)];
+        var t = table.AsSpan();
+        BinaryPrimitives.WriteUInt16BigEndian(t, 0);
+        BinaryPrimitives.WriteUInt16BigEndian(t[2..], (ushort)count);
+        BinaryPrimitives.WriteUInt16BigEndian(t[4..], (ushort)stringOffset);
+        int offset = 0;
+        for (int i = 0; i < count; i++)
+        {
+            var r = t[(6 + i * 12)..];
+            BinaryPrimitives.WriteUInt16BigEndian(r, 3);           // Windows
+            BinaryPrimitives.WriteUInt16BigEndian(r[2..], 1);      // Unicode BMP
+            BinaryPrimitives.WriteUInt16BigEndian(r[4..], 0x0409);
+            BinaryPrimitives.WriteUInt16BigEndian(r[6..], (ushort)names[i].Id);
+            BinaryPrimitives.WriteUInt16BigEndian(r[8..], (ushort)strings[i].Length);
+            BinaryPrimitives.WriteUInt16BigEndian(r[10..], (ushort)offset);
+            strings[i].CopyTo(table, stringOffset + offset);
+            offset += strings[i].Length;
         }
         return table;
     }

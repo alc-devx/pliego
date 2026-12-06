@@ -59,6 +59,7 @@ public partial class MainWindow
         }
         PushUndo();
         int words = 0, done = 0;
+        var unreadable = new List<int>();
         try
         {
             IsEnabled = false;
@@ -69,12 +70,20 @@ public partial class MainWindow
                 var image = _doc.RenderPageAtDpi(page.Index, OcrService.DpiFor(new Size(page.WidthPt, page.HeightPt)));
                 if (image is null) continue;
                 var found = await OcrService.RecognizeAsync(engine, image);
+                if (found.Count > 0 && OcrService.Quality(found) < 0.4)
+                {
+                    // casi todo es basura (página muy borrosa, dibujos…): mejor no guardar una capa de texto falsa
+                    unreadable.Add(page.Index + 1);
+                    continue;
+                }
                 words += _doc.AddInvisibleText(page.Index, found);
                 RefreshPage(page.Index);
             }
-            SetStatus(words > 0
-                ? $"Texto reconocido: {words} palabras en {pending.Count} página(s). Ya se puede buscar (Ctrl+F), seleccionar y copiar. Guarda para conservarlo."
-                : "No se ha encontrado texto en las páginas escaneadas.");
+            string skipped = unreadable.Count == 0 ? ""
+                : $" No se pudo leer bien la página {string.Join(", ", unreadable)} (imagen poco nítida o sin texto): no se le ha añadido texto.";
+            SetStatus((words > 0
+                ? $"Texto reconocido: {words} palabras en {pending.Count - unreadable.Count} página(s). Ya se puede buscar (Ctrl+F), seleccionar y copiar. Guarda para conservarlo."
+                : "No se ha encontrado texto legible en las páginas escaneadas.") + skipped);
             if (words == 0) DropLastUndo();
         }
         catch (Exception ex)
@@ -92,7 +101,7 @@ public partial class MainWindow
 
     private void Protect_Click(object sender, RoutedEventArgs e)
     {
-        if (_doc is null) return;
+        if (_doc is null || !CheckAllowed(DocAction.Modify)) return;
         if (_doc.SignatureCount > 0 &&
             MessageBox.Show(this, "Este PDF está firmado. Al ponerle contraseña se reescribe y las firmas dejarán de ser válidas.\n\n¿Continuar con una copia protegida?",
                 "Proteger con contraseña", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
@@ -118,7 +127,7 @@ public partial class MainWindow
 
     private async void ExportWord_Click(object sender, RoutedEventArgs e)
     {
-        if (_doc is null) return;
+        if (_doc is null || !CheckAllowed(DocAction.Copy)) return;
         string baseName = Path.GetFileNameWithoutExtension(_doc.FilePath ?? "documento");
         var save = new SaveFileDialog
         {

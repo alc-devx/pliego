@@ -65,7 +65,11 @@ $lista = @(
        Texto = "Edición de texto más fiable, predeterminado desde el instalador en Windows 10 y vista previa general restaurable." },
     @{ Tag = "v0.9.8"; Carpeta = "v0.9.8_2026-12-01_0045"; Titulo = "Pliego 0.9.8";
        Texto = "Actualización automática desde Pliego, con vuelta a la versión anterior si la instalación falla." },
-    @{ Tag = "v0.9.9"; Carpeta = "v0.9.9_2026-12-02_0020"; Titulo = "Pliego 0.9.9"; Texto = "" }
+    @{ Tag = "v0.9.9"; Carpeta = "v0.9.9_2026-12-02_0020"; Titulo = "Pliego 0.9.9";
+       Texto = "Sello de firma formal (como los oficiales), firma manuscrita dibujada, escrita o desde foto, revisión PAdES." },
+    @{ Tag = "v0.9.10"; Carpeta = "v0.9.10_2026-12-05_1400"; Titulo = "Pliego 0.9.10";
+       Texto = "Correcciones de las pruebas en Windows 10 (edición con cualquier alfabeto, números de página, impresión en vectores, OCR girado, permisos)." },
+    @{ Tag = "v0.9.11"; Carpeta = "v0.9.11_2026-12-06_1500"; Titulo = "Pliego 0.9.11"; Texto = "" }
 )
 
 $ok = $true

@@ -472,11 +472,13 @@ public sealed partial class PdfDocument
         {
             ThrowIfDisposed();
             IntPtr page = LoadPageOrThrow(pageIndex);
-            var (font, close, _) = ResolveFont(page, layout);
+            var (font, close, description) = ResolveFont(page, layout);
             try
             {
-                var measure = MeasureWith(font, layout.FontSize);
-                return BreakLines(layout, measure, SpaceWidth(layout, measure)).Count;
+                var primary = MeasureWith(font, layout.FontSize);
+                var covers = CoverageOf(description, layout);
+                double measure(string w) => SplitByFont(w, font, covers, layout).Sum(r => (r.Font == font ? primary : MeasureWith(r.Font, layout.FontSize))(r.Text));
+                return BreakLines(layout, measure, SpaceWidth(layout, primary)).Count;
             }
             finally
             {
@@ -492,21 +494,24 @@ public sealed partial class PdfDocument
     private readonly Dictionary<string, IntPtr> _systemFonts = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, HashSet<char>> _systemFontCoverage = new(StringComparer.OrdinalIgnoreCase);
 
-    private IntPtr GetSystemFont(string family, bool bold, bool italic, string text)
+    /// <param name="commonLatin">Incluir siempre las letras latinas habituales (para la fuente principal: así se
+    /// puede seguir escribiendo sin volver a incrustarla). Las de respaldo solo llevan lo que dibujan: pesan mucho menos.</param>
+    private IntPtr GetSystemFont(string family, bool bold, bool italic, string text, bool commonLatin = true)
     {
         string key = $"{family}|{bold}|{italic}";
         bool covered = _systemFontCoverage.TryGetValue(key, out var coverage) &&
                        text.All(c => c is '\n' or '\r' || coverage.Contains(c));
         if (_systemFonts.TryGetValue(key, out var cached) && (cached == IntPtr.Zero || covered)) return cached;
         IntPtr handle = IntPtr.Zero;
-        byte[]? data = FontResolver.LoadFontFile(family, bold, italic);
-        if (data is not null)
+        if (FontResolver.LoadFontFace(family, bold, italic) is { } face)
         {
-            var wanted = new HashSet<char>(FontSubsetter.CommonLatin());
+            // (el espacio siempre: tras cada palabra se escribe con la fuente de su última letra)
+            var wanted = commonLatin ? new HashSet<char>(FontSubsetter.CommonLatin()) : new HashSet<char> { ' ' };
             if (coverage is not null) wanted.UnionWith(coverage);
             wanted.UnionWith(text.Where(c => c is not ('\n' or '\r')));
-            byte[] subset = FontSubsetter.Subset(data, wanted);
-            handle = FPDFText_LoadFont(_doc, subset, (uint)subset.Length, FPDF_FONT_TRUETYPE, 1);
+            byte[] subset = FontSubsetter.Subset(face.Data, wanted, face.FaceIndex, family);
+            bool collection = subset.Length > 4 && subset[0] == 't' && subset[1] == 't' && subset[2] == 'c' && subset[3] == 'f';
+            if (!collection) handle = FPDFText_LoadFont(_doc, subset, (uint)subset.Length, FPDF_FONT_TRUETYPE, 1);
             _systemFontCoverage[key] = wanted;
         }
         // La fuente anterior puede seguir usada por otros textos: no se cierra hasta cerrar el documento
@@ -516,6 +521,53 @@ public sealed partial class PdfDocument
     }
 
     private readonly List<IntPtr> _retiredSystemFonts = new();
+
+    private const string SystemFontSuffix = " (fuente de Windows incrustada)";
+
+    /// <summary>
+    /// Trozos de una palabra con la fuente que puede dibujar cada uno: la principal y, para las letras que no tiene,
+    /// una fuente de respaldo de Windows (símbolos, chino…). Así ninguna letra sale como «ÿ» o como un cuadro vacío.
+    /// </summary>
+    private List<(string Text, IntPtr Font)> SplitByFont(string word, IntPtr primary, Func<char, bool> primaryCovers, TextLayout layout)
+    {
+        var runs = new List<(string Text, IntPtr Font)>();
+        var current = new System.Text.StringBuilder();
+        IntPtr currentFont = primary;
+        foreach (char c in word)
+        {
+            IntPtr font = primary;
+            if (!primaryCovers(c) && FontResolver.FallbackFor(c) is { } fallback)
+            {
+                // Se pide para todo el texto de una vez (un solo trozo de la fuente de respaldo por párrafo), pero solo
+                // con las letras que dibuja ella
+                string needed = new(layout.Text.Where(ch => !primaryCovers(ch) && FontResolver.FallbackFor(ch) == fallback).Distinct().ToArray());
+                IntPtr alt = GetSystemFont(fallback, false, false, needed, commonLatin: false);
+                if (alt != IntPtr.Zero) font = alt;
+            }
+            if (font != currentFont && current.Length > 0)
+            {
+                runs.Add((current.ToString(), currentFont));
+                current.Clear();
+            }
+            currentFont = font;
+            current.Append(c);
+        }
+        if (current.Length > 0) runs.Add((current.ToString(), currentFont));
+        return runs;
+    }
+
+    /// <summary>Qué letras sabe dibujar la fuente principal elegida para este texto.</summary>
+    private static Func<char, bool> CoverageOf(string description, TextLayout layout)
+    {
+        if (description.StartsWith("la fuente original", StringComparison.Ordinal) && layout.OriginalChars is { } chars)
+            return c => c == ' ' || chars.Contains(c);
+        if (description.EndsWith(SystemFontSuffix, StringComparison.Ordinal))
+        {
+            string family = description[..^SystemFontSuffix.Length];
+            return c => FontResolver.Covers(family, layout.Bold, layout.Italic, c);
+        }
+        return FontResolver.IsWinAnsi;
+    }
 
     /// <summary>
     /// Elige la fuente para escribir: 1) la original del PDF si ya contiene todas las letras;
@@ -541,9 +593,17 @@ public sealed partial class PdfDocument
         if (family is not null)
         {
             IntPtr system = GetSystemFont(family, layout.Bold, layout.Italic, layout.Text);
-            if (system != IntPtr.Zero) return (system, false, family + " (fuente de Windows incrustada)");
+            if (system != IntPtr.Zero) return (system, false, family + SystemFontSuffix);
         }
 
+        // Las fuentes estándar del PDF solo tienen las letras de Europa occidental: si hacen falta otras (Ж, →, ✓…),
+        // se usa la equivalente de Windows (Arial, Times New Roman, Courier New) incrustada en parte
+        if (layout.Text.Any(c => !FontResolver.IsWinAnsi(c)))
+        {
+            string windows = FontResolver.WindowsFamilyFor(layout.Family);
+            IntPtr system = GetSystemFont(windows, layout.Bold, layout.Italic, layout.Text);
+            if (system != IntPtr.Zero) return (system, false, windows + SystemFontSuffix);
+        }
         string standard = StandardFontName(layout.Family, layout.Bold, layout.Italic);
         IntPtr font = FPDFText_LoadStandardFont(_doc, standard);
         if (font == IntPtr.Zero) throw new InvalidOperationException("No se pudo cargar la fuente " + standard);
@@ -564,8 +624,16 @@ public sealed partial class PdfDocument
         var (font, close, description) = ResolveFont(page, layout);
         try
         {
-            var measure = MeasureWith(font, layout.FontSize);
-            double space = SpaceWidth(layout, measure);
+            var primaryMeasure = MeasureWith(font, layout.FontSize);
+            var covers = CoverageOf(description, layout);
+            var measurers = new Dictionary<IntPtr, Func<string, double>> { [font] = primaryMeasure };
+            Func<string, double> MeasureOf(IntPtr f) =>
+                measurers.TryGetValue(f, out var m) ? m : measurers[f] = MeasureWith(f, layout.FontSize);
+            var runCache = new Dictionary<string, List<(string Text, IntPtr Font)>>();
+            List<(string Text, IntPtr Font)> RunsOf(string w) =>
+                runCache.TryGetValue(w, out var r) ? r : runCache[w] = SplitByFont(w, font, covers, layout);
+            double measure(string w) => RunsOf(w).Sum(r => MeasureOf(r.Font)(r.Text));
+            double space = SpaceWidth(layout, primaryMeasure);
             bool usesOriginal = description.StartsWith("la fuente original", StringComparison.Ordinal);
             bool fontHasSpace = !usesOriginal || layout.OriginalChars?.Contains(' ') == true;
             var ux = layout.Ux;
@@ -597,7 +665,15 @@ public sealed partial class PdfDocument
                     for (int i = 0; i < line.Words.Count; i++)
                     {
                         bool last = i == line.Words.Count - 1;
-                        Place(fontHasSpace && !last ? line.Words[i] + " " : line.Words[i], x, y);
+                        double runX = x;
+                        var runs = RunsOf(line.Words[i]);
+                        for (int k = 0; k < runs.Count; k++)
+                        {
+                            var (text, runFont) = runs[k];
+                            bool addSpace = !last && k == runs.Count - 1 && (runFont != font || fontHasSpace);
+                            Place(addSpace ? text + " " : text, runFont, runX, y);
+                            runX += MeasureOf(runFont)(text);
+                        }
                         x += widths[i] + gap;
                     }
                 }
@@ -605,9 +681,9 @@ public sealed partial class PdfDocument
             }
             return description;
 
-            void Place(string s, double x, double dy)
+            void Place(string s, IntPtr runFont, double x, double dy)
             {
-                IntPtr obj = FPDFPageObj_CreateTextObj(_doc, font, layout.FontSize);
+                IntPtr obj = FPDFPageObj_CreateTextObj(_doc, runFont, layout.FontSize);
                 if (obj == IntPtr.Zero) throw new InvalidOperationException("No se pudo crear el texto.");
                 FPDFText_SetText(obj, s);
                 FPDFPageObj_SetFillColor(obj, layout.Color.R, layout.Color.G, layout.Color.B, 255);

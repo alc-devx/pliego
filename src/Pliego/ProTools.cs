@@ -31,9 +31,32 @@ public static class OcrService
         return Math.Max(72, Math.Min(300, max / Math.Max(0.1, longest)));
     }
 
+    /// <summary>
+    /// Reconoce el texto de la página. Si sale poco texto legible prueba la página girada (escaneos de lado o del revés)
+    /// y se queda con la orientación que mejor se lee.
+    /// </summary>
     public static async Task<List<OcrWord>> RecognizeAsync(OcrEngine engine, BitmapSource page)
     {
-        var bgra = new FormatConvertedBitmap(page, PixelFormats.Bgra32, null, 0);
+        var best = await RecognizeTurnedAsync(engine, page, 0);
+        int bestScore = Score(best);
+        if (bestScore >= 60 && Quality(best) >= 0.6) return best;
+        foreach (int quarter in new[] { 1, 3, 2 })
+        {
+            var turned = await RecognizeTurnedAsync(engine, page, quarter);
+            int score = Score(turned);
+            if (score > bestScore * 1.3 + 5)
+            {
+                best = turned;
+                bestScore = score;
+            }
+        }
+        return best;
+    }
+
+    private static async Task<List<OcrWord>> RecognizeTurnedAsync(OcrEngine engine, BitmapSource page, int quarter)
+    {
+        BitmapSource source = quarter == 0 ? page : new TransformedBitmap(page, new RotateTransform(90 * quarter));
+        var bgra = new FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0);
         int w = bgra.PixelWidth, h = bgra.PixelHeight, stride = w * 4;
         var pixels = new byte[stride * h];
         bgra.CopyPixels(pixels, stride, 0);
@@ -45,9 +68,35 @@ public static class OcrService
             foreach (var word in line.Words)
             {
                 WinRect r = word.BoundingRect;
-                words.Add(new OcrWord(word.Text, new System.Windows.Rect(r.X / w, r.Y / h, r.Width / w, r.Height / h)));
+                double x = r.X / w, y = r.Y / h, rw = r.Width / w, rh = r.Height / h;
+                // del recuadro en la imagen girada al recuadro en la página tal como está
+                var box = quarter switch
+                {
+                    1 => new System.Windows.Rect(y, 1 - x - rw, rh, rw),
+                    2 => new System.Windows.Rect(1 - x - rw, 1 - y - rh, rw, rh),
+                    3 => new System.Windows.Rect(1 - y - rh, x, rh, rw),
+                    _ => new System.Windows.Rect(x, y, rw, rh),
+                };
+                words.Add(new OcrWord(word.Text, box, quarter));
             }
         return words;
+    }
+
+    /// <summary>Fracción de palabras que parecen texto de verdad (palabras con vocales, números, fechas, importes).</summary>
+    public static double Quality(IReadOnlyList<OcrWord> words) =>
+        words.Count == 0 ? 0 : words.Count(w => Readable(w.Text)) / (double)words.Count;
+
+    private static int Score(IReadOnlyList<OcrWord> words) => words.Where(w => Readable(w.Text)).Sum(w => Clean(w.Text).Length);
+
+    private static string Clean(string word) => word.Trim('.', ',', ';', ':', '(', ')', '¿', '?', '¡', '!', '«', '»', '"', '\'', '-', '–', '—');
+
+    private static bool Readable(string word)
+    {
+        string w = Clean(word);
+        if (w.Length < 2) return false;
+        if (w.All(char.IsLetter))
+            return w.Length <= 3 ? w.Any(c => "aeiouáéíóúAEIOUÁÉÍÓÚyY".Contains(c)) : w.Count(c => "aeiouáéíóüúAEIOUÁÉÍÓÚÜ".Contains(c)) * 6 >= w.Length;
+        return w.Count(char.IsDigit) >= 2 && w.All(c => char.IsDigit(c) || ".,/-:%€$".Contains(c));
     }
 }
 

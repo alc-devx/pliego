@@ -13,10 +13,12 @@ public partial class MainWindow
     private readonly Stack<byte[]> _redo = new();
 
     /// <summary>Guarda el estado actual antes de un cambio. Llamar justo antes de modificar el documento.</summary>
-    private void PushUndo()
+    /// <param name="action">Qué tipo de cambio es: si el autor de un PDF protegido no lo permite, no se hace.</param>
+    private void PushUndo(DocAction action = DocAction.Modify)
     {
         if (_editor is not null) CommitEditor();
         if (_doc is null) return;
+        RequireAllowed(action);
         try
         {
             _undo.AddLast(_doc.SaveToBytes());

@@ -367,55 +367,20 @@ public static class ShellIntegration
     /// <summary>Nombre corto del Windows en el que se ejecuta, para los mensajes.</summary>
     public static string WindowsName => IsWindows11 ? "Windows 11" : "Windows 10";
 
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private struct OpenAsInfo
-    {
-        public string File;
-        public string? Class;
-        public int Flags;
-    }
-
-    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
-    private static extern int SHOpenWithDialog(IntPtr owner, ref OpenAsInfo info);
 
     /// <summary>Resultado de pedir a Windows que Pliego sea el predeterminado.</summary>
     public enum DefaultAppResult { AlreadyDefault, NowDefault, Cancelled, OpenedSettings }
 
     /// <summary>
-    /// Windows 10: abre la ventana «¿Cómo quieres abrir los archivos .pdf?» de Windows, donde un clic en Pliego
-    /// y «Aceptar» lo deja como predeterminado (la página de Configuración de Windows 10 no sabe ir directa a Pliego).
+    /// Windows 10: abre Configuración → Aplicaciones predeterminadas (no sabe ir directa a Pliego; Pliego explica los pasos).
     /// Windows 11: abre Configuración directamente en la ficha de Pliego, con su botón «Establecer como predeterminado».
     /// </summary>
     public static DefaultAppResult MakeDefault(IntPtr owner)
     {
         if (IsDefaultPdfApp()) return DefaultAppResult.AlreadyDefault;
         RegisterOpenWith();
-        if (IsWindows11)
-        {
-            OpenDefaultAppsSettings();
-            return DefaultAppResult.OpenedSettings;
-        }
-        try
-        {
-            string folder = Path.Combine(Path.GetTempPath(), "Pliego");
-            Directory.CreateDirectory(folder);
-            string sample = Path.Combine(folder, "documento.pdf");
-            if (!File.Exists(sample)) File.WriteAllText(sample, "%PDF-1.4\n%%EOF\n");
-            var info = new OpenAsInfo
-            {
-                File = sample,
-                // OAIF_ALLOW_REGISTRATION | OAIF_REGISTER_EXT | OAIF_FORCE_REGISTRATION: lo elegido queda como predeterminado
-                Flags = 0x1 | 0x2 | 0x8,
-            };
-            int hr = SHOpenWithDialog(owner, ref info);
-            NotifyShell();
-            if (IsDefaultPdfApp()) return DefaultAppResult.NowDefault;
-            if (hr == unchecked((int)0x800704C7) /* cancelado */ || hr == 0) return DefaultAppResult.Cancelled;
-        }
-        catch (Exception ex)
-        {
-            Logger.Error(ex, "No se pudo abrir la ventana «Abrir con» de Windows");
-        }
+        // Windows 10 tampoco deja usar la ventana «Abrir con» para esto: enseña el aviso azul «Para cambiar las
+        // aplicaciones predeterminadas, ve a Configuración» (comprobado en las pruebas). Se va directo a Configuración.
         OpenDefaultAppsSettings();
         return DefaultAppResult.OpenedSettings;
     }

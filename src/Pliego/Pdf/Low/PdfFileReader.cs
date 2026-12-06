@@ -349,10 +349,59 @@ public sealed class PdfFileReader
             data = filters[i] switch
             {
                 "FlateDecode" or "Fl" => ApplyPredictor(Inflate(data), parms),
+                "ASCII85Decode" or "A85" => Ascii85(data),
+                "ASCIIHexDecode" or "AHx" => AsciiHex(data),
                 _ => throw new PdfFormatException($"Filtro no soportado en la estructura del PDF: {filters[i]}")
             };
         }
         return data;
+    }
+
+    private static byte[] Ascii85(byte[] data)
+    {
+        var output = new List<byte>(data.Length);
+        uint tuple = 0;
+        int count = 0;
+        foreach (byte b in data)
+        {
+            if (b == (byte)'~') break;
+            if (b <= 32) continue;
+            if (b == (byte)'z' && count == 0)
+            {
+                output.AddRange(new byte[4]);
+                continue;
+            }
+            if (b < (byte)'!' || b > (byte)'u') continue;
+            tuple = tuple * 85 + (uint)(b - '!');
+            if (++count == 5)
+            {
+                output.Add((byte)(tuple >> 24)); output.Add((byte)(tuple >> 16)); output.Add((byte)(tuple >> 8)); output.Add((byte)tuple);
+                tuple = 0;
+                count = 0;
+            }
+        }
+        if (count > 1)
+        {
+            for (int i = count; i < 5; i++) tuple = tuple * 85 + 84;
+            for (int i = 0; i < count - 1; i++) output.Add((byte)(tuple >> (24 - 8 * i)));
+        }
+        return output.ToArray();
+    }
+
+    private static byte[] AsciiHex(byte[] data)
+    {
+        var output = new List<byte>(data.Length / 2);
+        int high = -1;
+        foreach (byte b in data)
+        {
+            if (b == (byte)'>') break;
+            int v = b >= '0' && b <= '9' ? b - '0' : b >= 'a' && b <= 'f' ? b - 'a' + 10 : b >= 'A' && b <= 'F' ? b - 'A' + 10 : -1;
+            if (v < 0) continue;
+            if (high < 0) high = v;
+            else { output.Add((byte)(high * 16 + v)); high = -1; }
+        }
+        if (high >= 0) output.Add((byte)(high * 16));
+        return output.ToArray();
     }
 
     private static byte[] Inflate(byte[] data)

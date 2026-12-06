@@ -4,7 +4,7 @@ Editor de PDF de escritorio para **Windows 10 y 11**: ver, organizar, editar, co
 con certificado digital** (FNMT, DNIe, certificados de empresa). Hecho en C# con WPF (.NET 10) y PDFium,
 el motor PDF de Chrome. *(El nombre es provisional.)*
 
-Versión actual: **0.9.9**
+Versión actual: **0.9.11**
 
 ### ⬇️ [Descargar Pliego (PliegoSetup.exe)](https://github.com/alc-devx/pliego/releases/latest/download/PliegoSetup.exe)
 
@@ -120,6 +120,8 @@ src/Pliego.Setup/      Instalador (.NET Framework 4.8, funciona en cualquier Win
 | Versión | Fecha | Novedades |
 |---|---|---|
 | 0.9.9 | 02/12/2026 | Sello de firma formal (recuadro con los datos, como los oficiales), firma manuscrita dibujada, escrita o desde foto (quita el fondo), revisión PAdES |
+| 0.9.10 | 05/12/2026 | Correcciones de las pruebas en Windows 10: textos y símbolos de cualquier idioma al editar, números de página y marcas de agua en todos los PDF, resaltado fiable, impresión en vectores, OCR de escaneos girados, permisos de PDF protegidos, un mismo PDF en una sola ventana |
+| 0.9.11 | 06/12/2026 | Combinar ya no cierra Pliego y conserva formularios, enlaces internos y marcadores; los PDF protegidos se respetan también en atajos y menús; Windows 10: «Abrir los PDF con Pliego» va directo a Configuración |
 | 0.9.8 | 01/12/2026 | Actualización automática desde Pliego (descarga, instala y vuelve a abrir), con vuelta a la versión anterior si la instalación falla |
 | 0.9.7 | 30/11/2026 | Edición de texto más fiable (anchos reales, espacios al copiar, fuente equivalente de Windows, fuente incrustada solo en parte), Windows 10: predeterminado desde el instalador, vista previa general de Windows se restaura al desactivar |
 | 0.9.6 | 30/11/2026 | Aviso de versión nueva y Archivo → Buscar actualizaciones, sugerencia de OCR al abrir un escaneo, permiso de rellenar/comentar al proteger con contraseña, correcciones (Ctrl+F tras el OCR, menús sin documento) |

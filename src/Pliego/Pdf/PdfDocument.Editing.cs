@@ -187,24 +187,11 @@ public sealed partial class PdfDocument
                 var ux = Normalize(right - origin);
                 var uy = Normalize(up - origin);
 
-                string fontName = family switch
-                {
-                    FontChoice.Serif => bold ? "Times-Bold" : "Times-Roman",
-                    FontChoice.Mono => bold ? "Courier-Bold" : "Courier",
-                    _ => bold ? "Helvetica-Bold" : "Helvetica"
-                };
-
-                var lines = text.Replace("\r\n", "\n").Split('\n');
-                for (int i = 0; i < lines.Length; i++)
-                {
-                    if (lines[i].Length == 0) continue;
-                    double down = size * 0.85 + i * size * 1.25;
-                    var baseline = origin - uy * down;
-                    IntPtr created = CreateText(fontName, size, lines[i]);
-                    FPDFPageObj_SetFillColor(created, red, green, blue, 255);
-                    FPDFPageObj_Transform(created, ux.X, ux.Y, uy.X, uy.Y, baseline.X, baseline.Y);
-                    FPDFPage_InsertObject(page, created);
-                }
+                // Mismo camino que el resto del texto nuevo: fuentes estándar si bastan y, si no, las de Windows con
+                // respaldo para símbolos, chino, etc. (nada sale como cuadros vacíos)
+                var layout = new TextLayout(text.Replace("\r\n", "\n"), origin - uy * (size * 0.85), 100_000, size, size * 1.25, family,
+                    bold, false, System.Windows.Media.Color.FromRgb(red, green, blue), TextAlign.Left, ux, uy);
+                WriteLayout(page, layout);
 
                 FPDFPage_GenerateContent(page);
                 Touch();
@@ -285,6 +272,21 @@ public sealed partial class PdfDocument
 
     private IntPtr CreateText(string standardFont, float size, string text)
     {
+        // Letras que las fuentes estándar no tienen (Ж, →…): la equivalente de Windows, incrustada en parte
+        if (text.Any(c => !FontResolver.IsWinAnsi(c)))
+        {
+            var choice = standardFont.StartsWith("Times", StringComparison.Ordinal) ? FontChoice.Serif
+                : standardFont.StartsWith("Courier", StringComparison.Ordinal) ? FontChoice.Mono : FontChoice.Sans;
+            bool bold = standardFont.Contains("Bold", StringComparison.Ordinal);
+            bool italic = standardFont.Contains("Italic", StringComparison.Ordinal) || standardFont.Contains("Oblique", StringComparison.Ordinal);
+            IntPtr system = GetSystemFont(FontResolver.WindowsFamilyFor(choice), bold, italic, text);
+            if (system != IntPtr.Zero)
+            {
+                IntPtr created = FPDFPageObj_CreateTextObj(_doc, system, size);
+                if (created != IntPtr.Zero && FPDFText_SetText(created, text) != 0) return created;
+                if (created != IntPtr.Zero) FPDFPageObj_Destroy(created);
+            }
+        }
         IntPtr font = FPDFText_LoadStandardFont(_doc, standardFont);
         if (font == IntPtr.Zero) throw new InvalidOperationException("No se pudo cargar la fuente " + standardFont);
         try

@@ -47,7 +47,22 @@ public static class ImageImport
     public static bool IsImageFile(string path) =>
         Extensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
 
-    public static PreparedImage Prepare(string path)
+    /// <summary>Páginas que trae una imagen: un TIFF de escáner puede tener varias; el resto, una.</summary>
+    public static int PageCount(string path)
+    {
+        try
+        {
+            using var stream = File.OpenRead(path);
+            var decoder = BitmapDecoder.Create(stream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
+            return decoder is TiffBitmapDecoder ? Math.Max(1, decoder.Frames.Count) : 1;
+        }
+        catch (Exception)
+        {
+            return 1;
+        }
+    }
+
+    public static PreparedImage Prepare(string path, int page = 0)
     {
         byte[] fileBytes = File.ReadAllBytes(path);
         using var stream = new MemoryStream(fileBytes);
@@ -55,7 +70,7 @@ public static class ImageImport
         var decoder = BitmapDecoder.Create(stream,
             BitmapCreateOptions.PreservePixelFormat | BitmapCreateOptions.IgnoreColorProfile,
             BitmapCacheOption.OnLoad);
-        BitmapFrame frame = decoder.Frames[0];
+        BitmapFrame frame = decoder.Frames[Math.Clamp(page, 0, decoder.Frames.Count - 1)];
         bool isJpeg = decoder is JpegBitmapDecoder;
 
         BitmapSource source = frame;

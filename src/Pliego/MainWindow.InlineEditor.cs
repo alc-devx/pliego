@@ -99,6 +99,7 @@ public partial class MainWindow
 
     private void OpenEditorForBlock(PageItem page, FrameworkElement element, TextBlockInfo block)
     {
+        if (!CheckAllowed(DocAction.Modify)) return;
         ShowHover(null, null);
         var state = CreateEditor(page, element, block.Text, block, block.Bold, block.Italic,
             block.FontSize, block.Color, block.Align, hasBlock: true);
@@ -123,7 +124,7 @@ public partial class MainWindow
 
     private void OpenEditorForNewText(PageItem page, FrameworkElement element, double fx, double fy)
     {
-        if (_doc is null) return;
+        if (_doc is null || !CheckAllowed(DocAction.Modify)) return;
         var (point, ux, uy) = _doc.GetDisplayAxes(page.Index, fx, fy);
         const float size = 12;
         double widthPt = Math.Max(80, (1 - fx) * page.WidthPt - 36);

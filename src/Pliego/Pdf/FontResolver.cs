@@ -99,21 +99,22 @@ public static class FontResolver
     public static bool IsInstalled(string family) => Installed.Value.ContainsKey(family);
 
     /// <summary>
-    /// Datos del archivo TrueType de una familia instalada (null si no existe, es una colección .ttc
-    /// o la licencia de la fuente no permite incrustarla).
+    /// Datos del archivo TrueType de una familia instalada y, si es una colección (.ttc), qué fuente de dentro es.
+    /// Null si no existe, es OpenType con contornos CFF (.otf) o la licencia de la fuente no permite incrustarla.
     /// </summary>
-    public static byte[]? LoadFontFile(string family, bool bold, bool italic)
+    public static (byte[] Data, int FaceIndex)? LoadFontFace(string family, bool bold, bool italic)
     {
         try
         {
-            var typeface = new Typeface(new FontFamily(family), italic ? FontStyles.Italic : FontStyles.Normal,
-                bold ? FontWeights.Bold : FontWeights.Normal, FontStretches.Normal);
-            if (!typeface.TryGetGlyphTypeface(out var glyphs)) return null;
+            if (Glyphs(family, bold, italic) is not { } glyphs) return null;
             if (glyphs.EmbeddingRights is FontEmbeddingRight.RestrictedLicense) return null;
             string path = glyphs.FontUri.LocalPath;
             string extension = Path.GetExtension(path).ToLowerInvariant();
-            if (extension != ".ttf") return null;
-            return File.ReadAllBytes(path);
+            if (extension != ".ttf" && extension != ".ttc") return null;
+            // En una colección, WPF indica qué fuente es con «#n» al final de la dirección del archivo
+            int face = 0;
+            if (extension == ".ttc" && glyphs.FontUri.Fragment is { Length: > 1 } fragment) int.TryParse(fragment[1..], out face);
+            return (File.ReadAllBytes(path), face);
         }
         catch (Exception ex)
         {
@@ -121,4 +122,73 @@ public static class FontResolver
             return null;
         }
     }
+
+    public static byte[]? LoadFontFile(string family, bool bold, bool italic) =>
+        LoadFontFace(family, bold, italic) is { FaceIndex: 0 } face ? face.Data : null;
+
+    private static readonly Dictionary<string, GlyphTypeface?> GlyphCache = new(StringComparer.OrdinalIgnoreCase);
+
+    private static GlyphTypeface? Glyphs(string family, bool bold, bool italic)
+    {
+        string key = $"{family}|{bold}|{italic}";
+        lock (GlyphCache)
+        {
+            if (GlyphCache.TryGetValue(key, out var cached)) return cached;
+            GlyphTypeface? result = null;
+            try
+            {
+                var typeface = new Typeface(new FontFamily(family), italic ? FontStyles.Italic : FontStyles.Normal,
+                    bold ? FontWeights.Bold : FontWeights.Normal, FontStretches.Normal);
+                if (typeface.TryGetGlyphTypeface(out var glyphs)) result = glyphs;
+            }
+            catch (Exception)
+            {
+                // familia no disponible
+            }
+            GlyphCache[key] = result;
+            return result;
+        }
+    }
+
+    /// <summary>¿Tiene esa fuente de Windows un dibujo para esta letra?</summary>
+    public static bool Covers(string family, bool bold, bool italic, char c) =>
+        c is ' ' or '\n' or '\r' || Glyphs(family, bold, italic)?.CharacterToGlyphMap.ContainsKey(c) == true;
+
+    /// <summary>
+    /// Fuentes de Windows de respaldo para letras que la fuente elegida no tiene: símbolos (✓ ✗ → ★), chino,
+    /// japonés, coreano, alfabetos de la India, etc. Están en Windows 10 y 11.
+    /// </summary>
+    private static readonly string[] FallbackFamilies =
+    {
+        "Segoe UI", "Segoe UI Symbol", "Arial", "Microsoft YaHei", "SimSun", "Yu Gothic", "Malgun Gothic",
+        "Nirmala UI", "Ebrima", "Gadugi", "Segoe UI Historic", "Segoe UI Emoji"
+    };
+
+    private static readonly Dictionary<char, string?> FallbackCache = new();
+
+    /// <summary>Primera fuente de respaldo instalada que tiene esa letra (null si ninguna).</summary>
+    public static string? FallbackFor(char c)
+    {
+        lock (FallbackCache)
+        {
+            if (FallbackCache.TryGetValue(c, out var cached)) return cached;
+            string? found = FallbackFamilies.FirstOrDefault(f => Installed.Value.ContainsKey(f) && Covers(f, false, false, c));
+            FallbackCache[c] = found;
+            return found;
+        }
+    }
+
+    /// <summary>Familia de Windows equivalente a cada una de las fuentes estándar del PDF.</summary>
+    public static string WindowsFamilyFor(FontChoice choice) => choice switch
+    {
+        FontChoice.Serif => "Times New Roman",
+        FontChoice.Mono => "Courier New",
+        _ => "Arial"
+    };
+
+    /// <summary>¿Se puede escribir esta letra con las fuentes estándar del PDF (codificación WinAnsi)?</summary>
+    public static bool IsWinAnsi(char c) =>
+        c is '\n' or '\r' || (c >= ' ' && c <= '~') || (c >= '\u00A0' && c <= '\u00FF') || WinAnsiExtras.Contains(c);
+
+    private static readonly HashSet<char> WinAnsiExtras = new("€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ");
 }

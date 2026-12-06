@@ -26,6 +26,12 @@ internal static class PdfiumNative
     // Flags de renderizado
     public const int FPDF_ANNOT = 0x01;
     public const int FPDF_LCD_TEXT = 0x02;
+    /// <summary>Dibujar para imprimir: solo las anotaciones marcadas para imprimirse.</summary>
+    public const int FPDF_PRINTING = 0x800;
+    /// <summary>Dibuja la página en un dispositivo de Windows (una impresora): en vectores, no como imagen.</summary>
+    [DllImport(Dll)] public static extern void FPDF_RenderPage(IntPtr dc, IntPtr page, int startX, int startY, int sizeX, int sizeY, int rotate, int flags);
+    /// <summary>Funde las anotaciones y los campos de formulario en el contenido de la página (1 = los que se imprimen).</summary>
+    [DllImport(Dll)] public static extern int FPDFPage_Flatten(IntPtr page, int flag);
 
     // Flags de búsqueda
     public const uint FPDF_MATCHCASE = 0x01;
@@ -182,6 +188,10 @@ internal static class PdfiumNative
     public static extern IntPtr FPDFText_LoadStandardFont(IntPtr document, [MarshalAs(UnmanagedType.LPStr)] string font);
 
     [DllImport(Dll)] public static extern void FPDFFont_Close(IntPtr font);
+    /// <summary>Permisos del documento (bits de /P); 0xFFFFFFFF si no está cifrado o se abrió como propietario.</summary>
+    [DllImport(Dll)] public static extern uint FPDF_GetDocPermissions(IntPtr document);
+    /// <summary>Revisión del cifrado; -1 si el documento no está cifrado.</summary>
+    [DllImport(Dll)] public static extern int FPDF_GetSecurityHandlerRevision(IntPtr document);
     /// <summary>Avance (ancho real al escribir) de un carácter Unicode con esa fuente y tamaño.</summary>
     [DllImport(Dll)] public static extern int FPDFFont_GetGlyphWidth(IntPtr font, uint glyph, float fontSize, out float width);
 
@@ -217,6 +227,8 @@ internal static class PdfiumNative
     [DllImport(Dll)] public static extern void FPDFPage_CloseAnnot(IntPtr annot);
     [DllImport(Dll)] public static extern int FPDFAnnot_GetSubtype(IntPtr annot);
     [DllImport(Dll)] [return: MarshalAs(UnmanagedType.Bool)] public static extern bool FPDFAnnot_GetRect(IntPtr annot, out FS_RECTF rect);
+    /// <summary>Apariencia (lo que se dibuja) de una anotación; modo 0 = normal. Contenido en coordenadas de la página.</summary>
+    [DllImport(Dll, CharSet = CharSet.Unicode)] public static extern int FPDFAnnot_SetAP(IntPtr annot, int appearanceMode, [MarshalAs(UnmanagedType.LPWStr)] string? value);
     [DllImport(Dll)] public static extern int FPDFAnnot_GetFormFieldType(IntPtr form, IntPtr annot);
     [DllImport(Dll)] public static extern int FPDFAnnot_GetFormFieldFlags(IntPtr form, IntPtr annot);
     [DllImport(Dll)] public static extern uint FPDFAnnot_GetFormFieldName(IntPtr form, IntPtr annot, byte[]? buffer, uint length);

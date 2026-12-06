@@ -271,8 +271,8 @@
                         </HeaderedContentControl>
                         <HeaderedContentControl x:Name="SignToolBar" Style="{StaticResource Group}" Header="Firmar">
                             <StackPanel Orientation="Horizontal">
-                                <Button Style="{StaticResource Big}" Foreground="{StaticResource SignColor}" Tag="&#xEE56;" Content="Firma manuscrita" Click="Handwriting_Click" ToolTip="Dibujar, escribir o cargar (escaneada) tu firma y colocarla en la página" />
-                                <Button Style="{StaticResource Big}" Foreground="{StaticResource SignColor}" Tag="&#xEB95;" Content="Firmar con certificado" Click="SignCertificate_Click" ToolTip="Firmar con tu certificado digital (FNMT, DNIe, empresa…)" />
+                                <Button x:Name="BtnHandwriting" Style="{StaticResource Big}" Foreground="{StaticResource SignColor}" Tag="&#xEE56;" Content="Firma manuscrita" Click="Handwriting_Click" ToolTip="Dibujar, escribir o cargar (escaneada) tu firma y colocarla en la página" />
+                                <Button x:Name="BtnSignCert" Style="{StaticResource Big}" Foreground="{StaticResource SignColor}" Tag="&#xEB95;" Content="Firmar con certificado" Click="SignCertificate_Click" ToolTip="Firmar con tu certificado digital (FNMT, DNIe, empresa…)" />
                             </StackPanel>
                         </HeaderedContentControl>
                     </StackPanel>
@@ -398,7 +398,7 @@
                 <!-- Firmar -->
                 <TabItem Header="Firmar">
                     <StackPanel Orientation="Horizontal">
-                        <HeaderedContentControl Style="{StaticResource Group}" Header="Rellenar (como en papel)">
+                        <HeaderedContentControl x:Name="FillToolBar" Style="{StaticResource Group}" Header="Rellenar (como en papel)">
                             <StackPanel Orientation="Horizontal">
                                 <Button Style="{StaticResource Big}" Foreground="{StaticResource SignColor}" Tag="&#xE73E;" Content="Marcar ✓" Click="MarkCheck_Click"
                                         ToolTip="Poner una marca ✓ en las casillas de un PDF que no se puede rellenar.&#x0a;Haz clic en cada casilla; Esc para terminar." />
@@ -422,8 +422,8 @@
                         </HeaderedContentControl>
                         <HeaderedContentControl x:Name="SignTabDoc" Style="{StaticResource Group}" Header="Firmar este documento">
                             <StackPanel Orientation="Horizontal">
-                                <Button Style="{StaticResource Big}" Foreground="{StaticResource SignColor}" Tag="&#xEE56;" Content="Firma manuscrita" Click="Handwriting_Click" />
-                                <Button Style="{StaticResource Big}" Foreground="{StaticResource SignColor}" Tag="&#xEB95;" Content="Firmar con certificado" Click="SignCertificate_Click" />
+                                <Button x:Name="BtnHandwriting2" Style="{StaticResource Big}" Foreground="{StaticResource SignColor}" Tag="&#xEE56;" Content="Firma manuscrita" Click="Handwriting_Click" />
+                                <Button x:Name="BtnSignCert2" Style="{StaticResource Big}" Foreground="{StaticResource SignColor}" Tag="&#xEB95;" Content="Firmar con certificado" Click="SignCertificate_Click" />
                                 <Button Style="{StaticResource Big}" Foreground="{StaticResource SignColor}" Tag="&#xE73E;" Content="Ver firmas" Click="ViewSignatures_Click" ToolTip="Ver y comprobar las firmas del documento" />
                             </StackPanel>
                         </HeaderedContentControl>
@@ -810,7 +810,7 @@
                                 </StackPanel>
                                 <StackPanel VerticalAlignment="Center">
                                     <TextBlock Text="¿Abrir los PDF con Pliego al hacer doble clic?" FontWeight="SemiBold" Foreground="#163A5C" />
-                                    <TextBlock Text="Windows te pedirá confirmarlo: pulsa «Establecer como predeterminado»." Foreground="#55606E" FontSize="11.5" Margin="0,2,0,0" />
+                                    <TextBlock x:Name="DefaultBannerHint" Text="Windows te pedirá confirmarlo." Foreground="#55606E" FontSize="11.5" Margin="0,2,0,0" />
                                 </StackPanel>
                             </DockPanel>
                         </Border>

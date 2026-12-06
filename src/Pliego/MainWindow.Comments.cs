@@ -95,7 +95,7 @@ public partial class MainWindow
         var color = MarkupColorBox.SelectedItem is ComboBoxItem { Tag: string hex } && hex.Length == 7
             ? (Color)ColorConverter.ConvertFromString(hex)
             : Color.FromRgb(0x10, 0x10, 0x10);
-        PushUndo();
+        PushUndo(DocAction.Annotate);
         Guard("No se pudo poner la marca.", () =>
         {
             if (mode == ClickMode.MarkDate)
@@ -175,7 +175,7 @@ public partial class MainWindow
                 var area = dragged is { Width: > 0.05 } d
                     ? new Rect(d.X, d.Y, d.Width, d.Height)
                     : new Rect(fx, fy, Math.Max(0.2, 1 - margin - fx), 0);
-                PushUndo();
+                PushUndo(DocAction.Annotate);
                 Guard("No se pudo crear la tabla.", () =>
                 {
                     double height = _doc.AddTable(page.Index, area, spec);
@@ -200,7 +200,7 @@ public partial class MainWindow
                     ClickMode.Underline => MarkupKind.Underline,
                     _ => MarkupKind.StrikeOut
                 };
-                PushUndo();
+                PushUndo(DocAction.Annotate);
                 Guard("No se pudo marcar el texto.", () =>
                 {
                     int lines = _doc.AddTextMarkup(page.Index, area, kind, MarkupColor(mode));
@@ -226,7 +226,7 @@ public partial class MainWindow
             case ClickMode.Rectangle or ClickMode.Ellipse:
             {
                 var area = dragged is { Width: > 0.01, Height: > 0.005 } d ? d : CenteredRect(page, fx, fy, 120, 60);
-                PushUndo();
+                PushUndo(DocAction.Annotate);
                 Guard("No se pudo dibujar la forma.", () =>
                 {
                     _doc.AddShape(page.Index, area, mode == ClickMode.Rectangle ? ShapeKind.Rectangle : ShapeKind.Ellipse, MarkupColor(mode));
@@ -244,7 +244,7 @@ public partial class MainWindow
         SetClickMode(DefaultMode, string.Empty);
         string? text = NoteDialog.Ask(this);
         if (string.IsNullOrWhiteSpace(text)) return;
-        PushUndo();
+        PushUndo(DocAction.Annotate);
         Guard("No se pudo crear la nota.", () =>
         {
             _doc.AddNote(page.Index, fx, fy, text, MarkupColor(ClickMode.Note));
@@ -295,7 +295,7 @@ public partial class MainWindow
         ink.Element.ReleaseMouseCapture();
         EditorLayer.Children.Remove(ink.Line);
         if (ink.Points.Count < 2) return;
-        PushUndo();
+        PushUndo(DocAction.Annotate);
         Guard("No se pudo guardar el dibujo.", () =>
         {
             _doc.AddInk(ink.Page.Index, ink.Points, MarkupColor(ClickMode.Ink));
@@ -337,7 +337,7 @@ public partial class MainWindow
     {
         string? text = NoteDialog.Ask(this, note.Contents, existing: true);
         if (text is null || text == note.Contents) return;
-        PushUndo();
+        PushUndo(DocAction.Annotate);
         Guard("No se pudo cambiar la nota.", () =>
         {
             if (text.Length == 0) _doc!.DeleteAnnotation(page.Index, note.Index);
@@ -349,7 +349,7 @@ public partial class MainWindow
 
     private void DeleteAnnotation(PageItem page, AnnotationInfo annotation)
     {
-        PushUndo();
+        PushUndo(DocAction.Annotate);
         Guard("No se pudo borrar el comentario.", () =>
         {
             _doc!.DeleteAnnotation(page.Index, annotation.Index);
