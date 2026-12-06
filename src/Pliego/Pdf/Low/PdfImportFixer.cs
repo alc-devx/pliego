@@ -95,7 +95,30 @@ public static class PdfImportFixer
 
             foreach (var source in sources)
             {
+                // PDFium copia los widgets pero NO su /Parent (lo deja con el número de objeto del PDF de origen, que en
+                // este documento es cualquier otra cosa): los campos padre (grupos de opción, campos con varios
+                // widgets, nombres compuestos) se reconstruyen desde el PDF de origen
+                var src = OpenSource(source);
+                var srcPages = src?.GetPageRefs();
                 var renames = new Dictionary<string, string>(StringComparer.Ordinal);
+                var widgetMap = new Dictionary<int, PdfRef>();
+                var fieldMap = new Dictionary<int, PdfRef>();
+                var copyMap = new Dictionary<int, PdfRef>();
+                var paired = new Dictionary<int, PdfDict>(); // número del widget aquí → su diccionario en el origen
+
+                for (int i = source.PageOffset; i < source.PageOffset + source.PageCount && i < pages.Count; i++)
+                {
+                    if (src is null || srcPages is null || i - source.PageOffset >= srcPages.Count) break;
+                    var destWidgets = Widgets(Get(pages[i]) as PdfDict, Get);
+                    var srcWidgets = Widgets(src.Resolve(srcPages[i - source.PageOffset]) as PdfDict, o => src.Resolve(o));
+                    if (destWidgets.Count != srcWidgets.Count) continue;
+                    for (int k = 0; k < destWidgets.Count; k++)
+                    {
+                        paired[destWidgets[k].Ref.Number] = srcWidgets[k].Dict;
+                        if (srcWidgets[k].Ref is { } srcRef) widgetMap[srcRef.Number] = destWidgets[k].Ref;
+                    }
+                }
+
                 for (int i = source.PageOffset; i < source.PageOffset + source.PageCount && i < pages.Count; i++)
                 {
                     var pageRef = pages[i];
@@ -111,31 +134,39 @@ public static class PdfImportFixer
                             keep.Add(item);
                             continue;
                         }
-                        // Raíz del campo (el propio widget si no tiene padre)
-                        PdfRef root = widgetRef;
-                        CollectDa(widget.Get("DA"), fontNames);
-                        for (int depth = 0; depth < 32 && Get(root) is PdfDict node && node.Get("Parent") is PdfRef parent; depth++)
-                        {
-                            root = parent;
-                            CollectDa((Get(parent) as PdfDict)?.Get("DA"), fontNames);
-                        }
-                        var rootDict = Get(root) as PdfDict;
-                        string? type = FieldType(widget, rootDict);
-                        if (type == "Sig" && (Get(rootDict?.Get("V")) is PdfDict || Get(widget.Get("V")) is PdfDict))
+                        paired.TryGetValue(widgetRef.Number, out var srcWidget);
+                        if (srcWidget is not null && src is not null && IsSignedSignature(src, srcWidget))
                         {
                             dropped = true; // firma de otro documento: aquí ya no sería válida
                             continue;
                         }
                         keep.Add(item);
                         if (widget.Get("P") is PdfRef p && p.Number != pageRef.Number) Edit(widgetRef).Set("P", pageRef);
+                        CollectDa(widget.Get("DA"), fontNames);
                         CollectApFonts(widget, apFonts);
-                        if (rootNumbers.Contains(root.Number)) continue;
-                        rootNumbers.Add(root.Number);
+
+                        PdfRef root = widgetRef;
+                        if (srcWidget?.Get("Parent") is PdfRef srcParent && src is not null)
+                        {
+                            var parent = EnsureField(src, srcParent, widgetMap, fieldMap, copyMap, fontNames);
+                            Edit(widgetRef).Set("Parent", parent);
+                            root = parent;
+                            for (int depth = 0; depth < 32 && Get(root) is PdfDict node && node.Get("Parent") is PdfRef up; depth++) root = up;
+                        }
+                        else if (widget.Get("Parent") is not null)
+                        {
+                            Edit(widgetRef).Remove("Parent"); // el que dejó PDFium apunta a otro objeto
+                        }
+
+                        if (!rootNumbers.Add(root.Number)) continue;
                         added.Add(root);
-                        if (rootDict?.Get("T") is PdfString title)
+                        if (Get(root) is PdfDict rootDict && rootDict.Get("T") is PdfString title)
                         {
                             string name = title.Text;
-                            if (renames.TryGetValue(name, out var renamed)) Edit(root).Set("T", PdfString.FromText(renamed));
+                            if (renames.TryGetValue(name, out var renamed))
+                            {
+                                if (renamed != name) Edit(root).Set("T", PdfString.FromText(renamed));
+                            }
                             else if (used.Contains(name))
                             {
                                 int n = 2;
@@ -156,6 +187,7 @@ public static class PdfImportFixer
                         if (annotsObj is PdfRef arrayRef) Replace(arrayRef, new PdfArray(keep));
                         else Edit(pageRef).Set("Annots", new PdfArray(keep));
                     }
+                    FixPopups(pageRef);
                 }
             }
             if (added.Count == 0) return;
@@ -176,16 +208,103 @@ public static class PdfImportFixer
             else Edit(_reader.CatalogRef).Set("AcroForm", newForm);
         }
 
-        private string? FieldType(PdfDict widget, PdfDict? root)
+        /// <summary>Widgets de una página, en orden (con su referencia si es un objeto aparte).</summary>
+        private static List<(PdfRef Ref, PdfDict Dict)> Widgets(PdfDict? page, Func<PdfObj?, PdfObj?> resolve)
         {
-            if (widget.GetName("FT") is { } own) return own;
+            var list = new List<(PdfRef, PdfDict)>();
+            if (resolve(page?.Get("Annots")) is PdfArray annots)
+                foreach (var item in annots.Items)
+                    if (item is PdfRef r && resolve(r) is PdfDict a && a.GetName("Subtype") == "Widget") list.Add((r, a));
+            return list;
+        }
+
+        private static bool IsSignedSignature(PdfFileReader src, PdfDict widget)
+        {
+            string? type = null;
+            bool signed = false;
             PdfDict? node = widget;
-            for (int depth = 0; depth < 32 && node?.Get("Parent") is PdfRef parent; depth++)
+            for (int depth = 0; node is not null && depth < 32; depth++)
             {
-                node = Get(parent) as PdfDict;
-                if (node?.GetName("FT") is { } type) return type;
+                type ??= node.GetName("FT");
+                signed |= src.Resolve(node.Get("V")) is PdfDict;
+                node = src.Resolve(node.Get("Parent")) as PdfDict;
             }
-            return root?.GetName("FT");
+            return type == "Sig" && signed;
+        }
+
+        /// <summary>Copia aquí un campo padre del PDF de origen (con su padre y sus hijos ya copiados).</summary>
+        private PdfRef EnsureField(PdfFileReader src, PdfRef srcField, Dictionary<int, PdfRef> widgetMap,
+            Dictionary<int, PdfRef> fieldMap, Dictionary<int, PdfRef> copyMap, HashSet<string> fontNames)
+        {
+            if (fieldMap.TryGetValue(srcField.Number, out var done)) return done;
+            if (widgetMap.TryGetValue(srcField.Number, out var widget)) return widget;
+            var dest = Add(PdfNull.Instance);
+            fieldMap[srcField.Number] = dest;
+            var original = src.Resolve(srcField) as PdfDict ?? new PdfDict();
+            var copy = new PdfDict();
+            foreach (var entry in original.Entries)
+                if (entry.Key is not ("Kids" or "Parent" or "P"))
+                    copy.Set(entry.Key, CopyValue(src, entry.Value, widgetMap, fieldMap, copyMap, 0));
+            if (original.Get("Parent") is PdfRef parent)
+                copy.Set("Parent", EnsureField(src, parent, widgetMap, fieldMap, copyMap, fontNames));
+            var kids = new List<PdfObj>();
+            if (src.Resolve(original.Get("Kids")) is PdfArray srcKids)
+                foreach (var kid in srcKids.Items)
+                {
+                    if (kid is not PdfRef kidRef) continue;
+                    if (widgetMap.TryGetValue(kidRef.Number, out var destWidget)) kids.Add(destWidget);
+                    else if (src.Resolve(kidRef) is PdfDict child && child.GetName("Subtype") != "Widget")
+                        kids.Add(EnsureField(src, kidRef, widgetMap, fieldMap, copyMap, fontNames));
+                }
+            copy.Set("Kids", new PdfArray(kids));
+            Replace(dest, copy);
+            CollectDa(copy.Get("DA"), fontNames);
+            return dest;
+        }
+
+        /// <summary>Copia un valor del PDF de origen, con los objetos a los que remite (nunca páginas).</summary>
+        private PdfObj CopyValue(PdfFileReader src, PdfObj value, Dictionary<int, PdfRef> widgetMap,
+            Dictionary<int, PdfRef> fieldMap, Dictionary<int, PdfRef> copyMap, int depth)
+        {
+            if (depth > 30) return PdfNull.Instance;
+            switch (value)
+            {
+                case PdfRef r:
+                    if (widgetMap.TryGetValue(r.Number, out var w)) return w;
+                    if (fieldMap.TryGetValue(r.Number, out var f)) return f;
+                    if (copyMap.TryGetValue(r.Number, out var c)) return c;
+                    var target = src.Resolve(r);
+                    if (target is null || target is PdfDict { } page && page.GetName("Type") is "Page" or "Pages") return PdfNull.Instance;
+                    var dest = Add(PdfNull.Instance);
+                    copyMap[r.Number] = dest;
+                    Replace(dest, CopyValue(src, target, widgetMap, fieldMap, copyMap, depth + 1));
+                    return dest;
+                case PdfDict d:
+                    var dict = new PdfDict();
+                    foreach (var entry in d.Entries) dict.Set(entry.Key, CopyValue(src, entry.Value, widgetMap, fieldMap, copyMap, depth + 1));
+                    return dict;
+                case PdfArray a:
+                    return new PdfArray(a.Items.Select(x => CopyValue(src, x, widgetMap, fieldMap, copyMap, depth + 1)).ToList());
+                case PdfStream s:
+                    return new PdfStream((PdfDict)CopyValue(src, s.Dict, widgetMap, fieldMap, copyMap, depth + 1), s.Data);
+                default:
+                    return value;
+            }
+        }
+
+        /// <summary>Las notas emergentes (Popup) también llevan /Parent: se apunta a la anotación que las usa.</summary>
+        private void FixPopups(PdfRef pageRef)
+        {
+            if (Get(pageRef) is not PdfDict page || Get(page.Get("Annots")) is not PdfArray annots) return;
+            var owners = new Dictionary<int, PdfRef>();
+            foreach (var item in annots.Items)
+                if (item is PdfRef r && Get(r) is PdfDict a && a.Get("Popup") is PdfRef popup) owners[popup.Number] = r;
+            foreach (var item in annots.Items)
+                if (item is PdfRef r && Get(r) is PdfDict a && a.GetName("Subtype") == "Popup" && a.Get("Parent") is PdfRef parent)
+                {
+                    if (owners.TryGetValue(r.Number, out var owner)) { if (owner.Number != parent.Number) Edit(r).Set("Parent", owner); }
+                    else Edit(r).Remove("Parent");
+                }
         }
 
         private void CollectDa(PdfObj? da, HashSet<string> names)

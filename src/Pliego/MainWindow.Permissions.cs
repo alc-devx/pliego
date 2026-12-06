@@ -84,7 +84,7 @@ public partial class MainWindow
     private static DocAction? ThumbMenuAction(MenuItem item) => (item.Header as string) switch
     {
         "Imprimir…" => DocAction.Print,
-        "Exportar como imagen…" => null,
+        "Exportar como imagen…" => DocAction.Copy,
         "Extraer a un PDF nuevo…" => DocAction.Copy,
         _ => DocAction.Modify,
     };

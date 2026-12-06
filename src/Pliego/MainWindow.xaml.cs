@@ -1403,7 +1403,7 @@ public partial class MainWindow : Window
             PageToolBar.IsEnabled = false;
         }
         if (rights is { Annotate: false }) CommentTab.IsEnabled = false;
-        MenuExportImages.IsEnabled = hasDoc;
+        MenuExportImages.IsEnabled = hasDoc && Allowed(DocAction.Copy);
         MenuExportWord.IsEnabled = hasDoc && Allowed(DocAction.Copy);
         MenuProtect.IsEnabled = hasDoc && Allowed(DocAction.Modify);
         BtnHandwriting.IsEnabled = BtnHandwriting2.IsEnabled = hasDoc && Allowed(DocAction.Modify);

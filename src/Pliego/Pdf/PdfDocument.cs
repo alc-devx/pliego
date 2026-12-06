@@ -548,9 +548,29 @@ public sealed partial class PdfDocument : IDisposable
         {
             ThrowIfDisposed();
             SaveHandle(_doc, path);
+            RepairFonts(Path.GetFullPath(path), OriginalBytes);
             FilePath = Path.GetFullPath(path);
             IsModified = false;
             OriginalBytes = File.ReadAllBytes(FilePath);
+        }
+    }
+
+    /// <summary>Ver PdfResourceCheck.Repair: fuentes que PDFium quita de los recursos aunque el contenido las nombre.</summary>
+    private static void RepairFonts(string path, byte[]? original)
+    {
+        try
+        {
+            byte[] saved = File.ReadAllBytes(path);
+            byte[]? repaired = Low.PdfResourceCheck.Repair(saved, original);
+            if (repaired is null) return;
+            string temp = path + ".fuentes.tmp";
+            File.WriteAllBytes(temp, repaired);
+            File.Move(temp, path, overwrite: true);
+            Logger.Info($"Guardar: fuentes devueltas a los recursos de las páginas ({Path.GetFileName(path)})");
+        }
+        catch (Exception ex)
+        {
+            Logger.Info("Guardar: no se pudieron revisar las fuentes de las páginas: " + ex.Message);
         }
     }
 

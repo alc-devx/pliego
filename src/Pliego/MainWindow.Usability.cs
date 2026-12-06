@@ -259,7 +259,8 @@ public partial class MainWindow
 
     private void ExportImages_Click(object sender, RoutedEventArgs e)
     {
-        if (_doc is null) return;
+        // Una imagen de la página se puede imprimir o pasar por OCR: si el autor no permite copiar, tampoco esto
+        if (_doc is null || !CheckAllowed(DocAction.Copy)) return;
         var selected = ThumbList.SelectedItems.Cast<PageItem>().Select(p => p.Index).OrderBy(i => i).ToList();
         var options = ExportImagesDialog.Ask(this, _pages.Count, selected.Count);
         if (options is null) return;
@@ -286,7 +287,7 @@ public partial class MainWindow
                     encoder.Save(stream);
                 }
             }
-            SetStatus($"{pages.Count} imágenes guardadas en {folderDialog.FolderName}");
+            SetStatus($"{(pages.Count == 1 ? "1 imagen guardada" : $"{pages.Count} imágenes guardadas")} en {folderDialog.FolderName}");
         });
     }
 

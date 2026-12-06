@@ -1058,6 +1058,16 @@ internal static class SelfTest
                 check("OCR de un escaneo girado 90°", added90 > 3 && words90.All(w => w.Quarter == 3) && hits90.Count > 0 &&
                     hits90[0].Rects[0].Height > hits90[0].Rects[0].Width,
                     $"palabras={added90} giro={words90.FirstOrDefault()?.Quarter} calidad={OcrService.Quality(words90):0.00} resultados={hits90.Count} texto='{text90.Replace('\n', ' ').Trim()[..Math.Min(50, text90.Trim().Length)]}'");
+
+                // B4: el resaltado de lo encontrado coincide con la palabra de la imagen (derecha y girada)
+                var truth = words.First(w => w.Text.Contains("prueba", StringComparison.OrdinalIgnoreCase)).Box;
+                var upright = scan.Search("prueba", false, CancellationToken.None);
+                var turned = words90.First(w => w.Text.Contains("prueba", StringComparison.OrdinalIgnoreCase)).Box;
+                double fit0 = upright.Count > 0 ? Overlap(upright[0].Rects[0], truth) : 0;
+                double fit90 = hits90.Count > 0 ? Overlap(hits90[0].Rects[0], turned) : 0;
+                check("OCR: el resaltado cae sobre la palabra (derecha y girada)", fit0 > 0.85 && fit90 > 0.85,
+                    $"coincidencia={fit0:0.00}/{fit90:0.00} real={R(truth)} ocr={(upright.Count > 0 ? R(upright[0].Rects[0]) : "-")} " +
+                    $"girada real={R(turned)} ocr={(hits90.Count > 0 ? R(hits90[0].Rects[0]) : "-")}");
             }
         }
         catch (Exception ex)
@@ -1266,6 +1276,39 @@ internal static class SelfTest
             check("combinar: enlaces internos a su página nueva y un marcador por archivo",
                 linksTotal >= 4 && linksOk == linksTotal && marks == 5, $"enlaces={linksOk}/{linksTotal} marcadores={marks}");
 
+            // A1 (0.9.11): grupos de opción (radio) y campos con hijos. PDFium deja el /Parent de los widgets con el
+            // número de objeto del PDF de origen, que aquí es otra cosa (una imagen, otro campo…)
+            string options = Sample(folder, "formulario_opciones.pdf");
+            var withOptions = PdfDocument.CreateEmpty();
+            int optStart = withOptions.InsertDocument(P("muestra.pdf"), 0, null);
+            withOptions.InsertDocument(options, optStart, null);
+            withOptions.InsertDocument(options, optStart + 1, null);
+            var rebuiltOptions = withOptions.CompleteImports(bookmarks: true);
+            if (rebuiltOptions is not null) withOptions.Dispose();
+            using (var optionsDoc = rebuiltOptions ?? withOptions)
+            {
+                for (int i = 0; i < optionsDoc.PageCount; i++) optionsDoc.RenderPage(i, 120, 170);
+                var radios1 = optionsDoc.GetFormFields(optStart).Where(f => f.Kind == FormFieldKind.RadioButton).ToList();
+                var radios2 = optionsDoc.GetFormFields(optStart + 1).Where(f => f.Kind == FormFieldKind.RadioButton).ToList();
+                optionsDoc.Save(P("combinado_opciones.pdf"));
+                var r = new PdfFileReader(File.ReadAllBytes(P("combinado_opciones.pdf")));
+                var acro = (PdfDict)r.Resolve(r.Catalog.Get("AcroForm"))!;
+                var fieldEntries = ((PdfArray)r.Resolve(acro.Get("Fields"))!).Items.Select(f => r.Resolve(f) as PdfDict).ToList();
+                bool allFields = fieldEntries.All(f => f is not null && (f.Get("FT") is not null || f.Get("Kids") is not null) && f.Get("Subtype") is not PdfName { Raw: "Form" });
+                var names = fieldEntries.Select(f => (f?.Get("T") as PdfString)?.Text ?? "?").ToList();
+                int badParents = 0;
+                foreach (var pageRef in r.GetPageRefs())
+                    if (r.Resolve(((PdfDict)r.Resolve(pageRef)!).Get("Annots")) is PdfArray annots)
+                        foreach (var a in annots.Items)
+                            if (r.Resolve(a) is PdfDict w && w.GetName("Subtype") == "Widget" && w.Get("Parent") is { } parent &&
+                                (r.Resolve(parent) is not PdfDict pd || (pd.Get("FT") is null && pd.Get("T") is null) || pd.GetName("Subtype") == "Widget"))
+                                badParents++;
+                check("combinar: grupos de opción con su campo (radio)",
+                    allFields && badParents == 0 && radios1.Count == 5 && radios2.Count == 5 &&
+                    names.Contains("tipo") && names.Contains("tipo_2") && names.Contains("pago_2"),
+                    $"campos={string.Join(",", names)} radio={radios1.Count}+{radios2.Count} padres_mal={badParents}");
+            }
+
             // Insertar un formulario en un documento abierto (Insertar PDF / arrastrar)
             using var open = PdfDocument.Open(P("muestra.pdf"));
             open.InsertDocument(form, 1, null);
@@ -1344,7 +1387,7 @@ internal static class SelfTest
         string P(string name) => Path.Combine(folder, name);
 
         // A1: números de página y marca de agua con fuentes compartidas entre páginas o heredadas del árbol de páginas
-        foreach (string sample in new[] { "marcadores_enlaces.pdf", "recursos_heredados.pdf" })
+        foreach (string sample in new[] { "marcadores_enlaces.pdf", "recursos_heredados.pdf", "fuente_sin_usar.pdf" })
         {
             string source = Sample(folder, sample);
             if (!File.Exists(source)) { info("Falta la muestra " + sample); continue; }
@@ -1356,6 +1399,8 @@ internal static class SelfTest
                     for (int i = 0; i < doc.PageCount; i++) doc.RenderPage(i, 200, 280); // como la vista: páginas ya cargadas
                     doc.AddPageNumbers("Página {n} de {total}", PageNumberPosition.BottomCenter, 10, 1);
                     doc.AddWatermark("BORRADOR", System.Windows.Media.Color.FromRgb(200, 30, 30), 0.25);
+                    var raw = PdfResourceCheck.MissingFonts(doc.SaveToBytes());
+                    if (raw.Count > 0) info($"{sample}: PDFium dejaba sin fuente {raw.Count} referencias (se reparan al guardar)");
                     doc.Save(output);
                 }
                 var missing = PdfResourceCheck.MissingFonts(File.ReadAllBytes(output));
@@ -1508,6 +1553,17 @@ internal static class SelfTest
             }
         }
     }
+
+    /// <summary>Intersección sobre unión de dos recuadros (1 = iguales).</summary>
+    private static double Overlap(Rect a, Rect b)
+    {
+        var i = Rect.Intersect(a, b);
+        if (i.IsEmpty) return 0;
+        double inter = i.Width * i.Height;
+        return inter / (a.Width * a.Height + b.Width * b.Height - inter);
+    }
+
+    private static string R(Rect r) => FormattableString.Invariant($"[{r.X:0.000},{r.Y:0.000} {r.Width:0.000}x{r.Height:0.000}]");
 
     private static int InkIn(BitmapSource bitmap, double x0, double y0, double x1, double y1)
     {

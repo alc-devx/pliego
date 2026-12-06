@@ -285,19 +285,24 @@ public sealed partial class PdfDocument
                     IntPtr obj = FPDFPageObj_CreateTextObj(_doc, font, size);
                     if (obj == IntPtr.Zero) continue;
                     if (FPDFText_SetText(obj, word.Text) == 0 ||
-                        FPDFPageObj_GetBounds(obj, out float l, out _, out float r, out _) == 0 || r - l < 0.01)
+                        FPDFPageObj_GetBounds(obj, out float l, out float b, out float r, out float t) == 0 || r - l < 0.01)
                     {
                         FPDFPageObj_Destroy(obj);
                         continue;
                     }
+                    // Las letras invisibles ocupan exactamente el recuadro de la palabra en la imagen: así, al buscar o
+                    // seleccionar, el resaltado cae justo encima de la palabra (también en escaneos girados)
                     double stretch = width / (r - l);
+                    double lift = t - b > 0.01 ? height / (t - b) : 1;
                     var x = Normalize(across);
                     var y = Normalize(up);
-                    var origin = bl + y * (height * 0.2); // línea base, por encima de las letras con rabo
+                    var origin = t - b > 0.01
+                        ? bl - x * (l * stretch) - y * (b * lift)
+                        : bl + y * (height * 0.2);
                     var matrix = new FS_MATRIX
                     {
                         A = (float)(x.X * stretch), B = (float)(x.Y * stretch),
-                        C = (float)y.X, D = (float)y.Y,
+                        C = (float)(y.X * lift), D = (float)(y.Y * lift),
                         E = (float)origin.X, F = (float)origin.Y
                     };
                     FPDFPageObj_SetMatrix(obj, ref matrix);
