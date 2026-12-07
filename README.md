@@ -1,14 +1,36 @@
-# Pliego
+# Pliego — editor de PDF gratis para Windows
 
-Editor de PDF de escritorio para **Windows 10 y 11**: ver, organizar, editar, comentar, rellenar y **firmar
-con certificado digital** (FNMT, DNIe, certificados de empresa). Hecho en C# con WPF (.NET 10) y PDFium,
-el motor PDF de Chrome. *(El nombre es provisional.)*
+**Alternativa gratuita a Adobe Acrobat** para Windows 10 y 11: editar el texto de un PDF como en Word, rellenar
+formularios, comentar, combinar y organizar páginas, reconocer texto de escaneos (OCR) y **firmar con certificado
+digital** (FNMT, DNIe o certificado de empresa, con firma PAdES, el mismo estándar que AutoFirma).
+Sin anuncios, sin crear cuentas y sin subir tus documentos a internet: todo se hace en tu equipo.
 
-Versión actual: **0.9.12**
+<p align="center">
+  <a href="https://github.com/alc-devx/pliego/releases/latest/download/PliegoSetup.exe"><b>⬇️ Descargar Pliego para Windows (gratis)</b></a>
+  <br>
+  <a href="https://github.com/alc-devx/pliego/releases/latest"><img alt="Última versión" src="https://img.shields.io/github/v/release/alc-devx/pliego?label=versi%C3%B3n"></a>
+  <a href="https://github.com/alc-devx/pliego/releases"><img alt="Descargas" src="https://img.shields.io/github/downloads/alc-devx/pliego/total?label=descargas"></a>
+  <img alt="Windows 10 y 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6">
+</p>
 
-### ⬇️ [Descargar Pliego (PliegoSetup.exe)](https://github.com/alc-devx/pliego/releases/latest/download/PliegoSetup.exe)
+![Pliego editando un contrato en PDF](docs/capturas/contrato.png)
 
-Última versión, para Windows 10 y 11 de 64 bits. Versiones anteriores: [Releases](https://github.com/alc-devx/pliego/releases).
+## En resumen
+
+- ✏️ **Editar el texto** de cualquier PDF como en Word, conservando la fuente original; añadir texto, imágenes, tablas,
+  números de página y marca de agua.
+- 🖊️ **Firmar**: con tu certificado digital (FNMT, DNIe, representante, sello de empresa), con sello visible, sello de
+  tiempo y validación a largo plazo; o con tu firma manuscrita (dibujada, escrita o desde una foto).
+- 📝 **Rellenar formularios** PDF, o escribir y marcar casillas «como en papel» en los que no lo son.
+- 📑 **Organizar**: combinar varios PDF (conserva formularios, enlaces y marcadores), girar, mover, extraer y borrar
+  páginas, crear un PDF desde fotos o convertir un Word, Excel o PowerPoint a PDF.
+- 💬 **Comentar**: resaltar, subrayar, tachar, notas, formas y dibujo a mano.
+- 🔍 **Reconocer texto (OCR)** en escaneos, también girados, sin internet. Buscar, copiar, comparar dos PDF y exportar a Word.
+- 🔒 **Proteger con contraseña** (AES-256) y tachar datos de forma definitiva.
+- 🖨️ **Imprimir** nítido (en vectores) y ligero.
+- 🪟 Vista previa de los PDF en el Explorador de Windows y actualización automática.
+
+![Rellenar un formulario PDF con Pliego](docs/capturas/formulario.png)
 
 ## Instalar
 
@@ -18,17 +40,17 @@ Descarga `PliegoSetup.exe` con el enlace de arriba y ábrelo:
 - Si el equipo no tiene .NET 10 (Escritorio), lo descarga de Microsoft y lo instala.
 - Añade Pliego a «Abrir con», al clic derecho de los PDF («Abrir con Pliego») y a la vista previa del Explorador.
 - Opción para usarlo como programa predeterminado de los PDF. Windows pide confirmarlo y Pliego guía según la versión:
-  en Windows 11 abre su ficha en Configuración («Establecer como predeterminado»); en Windows 10 abre la ventana
-  «¿Cómo quieres abrir los archivos .pdf?», donde basta elegir Pliego y Aceptar.
+  en Windows 11 abre su ficha en Configuración («Establecer como predeterminado»); en Windows 10 abre
+  Configuración → Aplicaciones predeterminadas y explica qué pulsar.
 - Se actualiza sola: cuando hay una versión nueva aparece un botón verde arriba a la derecha; al aceptar, Pliego la
   descarga, se instala y vuelve a abrirse (si algo falla, se queda la versión anterior). Solo consulta la página pública de versiones
   de GitHub, como mucho una vez al día, sin enviar datos; se desactiva en *Archivo → Avisar cuando haya una versión nueva*.
 - Se desinstala desde *Configuración → Aplicaciones instaladas* (devuelve la vista previa que hubiera antes).
 
-Al no estar firmado con un certificado de editor, Windows SmartScreen puede avisar la primera vez:
+Al no estar firmado con un certificado de editor (cuesta dinero), Windows SmartScreen puede avisar la primera vez:
 *Más información → Ejecutar de todas formas*.
 
-## Qué hace
+## Todas las funciones
 
 **Ver y organizar**
 - Desplazamiento continuo, miniaturas, zoom (Ctrl + rueda, botones o escribiendo el porcentaje), buscar (Ctrl+F) con resaltado.
@@ -89,13 +111,37 @@ Al no estar firmado con un certificado de editor, Windows SmartScreen puede avis
 - «Abrir con Pliego» y aparece en Aplicaciones predeterminadas.
 - Interfaz tipo cinta con iconos; botones para agrandar la interfaz.
 
+## Preguntas frecuentes
+
+**¿Es gratis?** Sí, del todo: sin pruebas que caducan, sin anuncios y sin marcas de agua en tus documentos.
+
+**¿Sube mis documentos a algún sitio?** No. Todo se hace en tu equipo, también el OCR (usa el motor de Windows).
+Lo único que consulta en internet es si hay una versión nueva (la página pública de Releases, como mucho una vez al día)
+y, al firmar, el sello de tiempo. Lo primero se puede desactivar.
+
+**¿Por qué Windows avisa al instalar?** Porque el instalador no lleva un certificado de editor de pago. Pulsa
+*Más información → Ejecutar de todas formas*. El código está aquí, a la vista.
+
+**¿Sirve la firma para la Administración?** Pliego firma en PAdES con tu certificado (el mismo formato que AutoFirma),
+con sello de tiempo y validación a largo plazo, y las firmas se comprueban con un validador independiente.
+Que un organismo la acepte depende de su sede y del certificado que uses.
+
+**¿Funciona en Windows 10?** Sí, en Windows 10 y 11 de 64 bits. Se prueba en los dos.
+
+## English
+
+**Pliego is a free PDF editor for Windows 10 and 11** (Spanish user interface), a free alternative to Adobe Acrobat:
+edit PDF text like in Word, fill in forms, annotate, merge and organize pages, OCR scanned documents and **digitally sign
+PDFs** with your certificates (PAdES with timestamp and LTV). No ads, no account, everything stays on your computer.
+[Download PliegoSetup.exe](https://github.com/alc-devx/pliego/releases/latest/download/PliegoSetup.exe).
+
 ## Compilar
 
 Requisitos: Windows 10/11 x64 y el SDK de .NET 10 (`winget install Microsoft.DotNet.SDK.10`).
 
 | Script | Qué hace | Resultado |
 |---|---|---|
-| `build.cmd` | Compila y pasa las ~170 pruebas automáticas | `build.log`, `selftest\report.txt` |
+| `build.cmd` | Compila y pasa las ~200 pruebas automáticas | `build.log`, `selftest\report.txt` |
 | `run.cmd` | Abre la versión compilada | |
 | `make_installer.cmd` | Genera el instalador | `instalador\PliegoSetup.exe`, `installer.log` |
 | `git_nueva_version.cmd` | Guarda la versión en Git (etiqueta) y la sube a GitHub | `git.log`, `git_subir.log` |
@@ -119,10 +165,10 @@ src/Pliego.Setup/      Instalador (.NET Framework 4.8, funciona en cualquier Win
 
 | Versión | Fecha | Novedades |
 |---|---|---|
-| 0.9.9 | 02/12/2026 | Sello de firma formal (recuadro con los datos, como los oficiales), firma manuscrita dibujada, escrita o desde foto (quita el fondo), revisión PAdES |
-| 0.9.10 | 05/12/2026 | Correcciones de las pruebas en Windows 10: textos y símbolos de cualquier idioma al editar, números de página y marcas de agua en todos los PDF, resaltado fiable, impresión en vectores, OCR de escaneos girados, permisos de PDF protegidos, un mismo PDF en una sola ventana |
-| 0.9.11 | 06/12/2026 | Combinar ya no cierra Pliego y conserva formularios, enlaces internos y marcadores; los PDF protegidos se respetan también en atajos y menús; Windows 10: «Abrir los PDF con Pliego» va directo a Configuración |
 | 0.9.12 | 06/12/2026 | Combinar conserva los botones de opción de los formularios; los PDF protegidos tampoco se exportan como imagen; el texto reconocido (OCR) se resalta justo encima de cada palabra; los PDF de ReportLab ya no pierden una fuente al añadir números de página o marca de agua |
+| 0.9.11 | 06/12/2026 | Combinar ya no cierra Pliego y conserva formularios, enlaces internos y marcadores; los PDF protegidos se respetan también en atajos y menús; Windows 10: «Abrir los PDF con Pliego» va directo a Configuración |
+| 0.9.10 | 05/12/2026 | Correcciones de las pruebas en Windows 10: textos y símbolos de cualquier idioma al editar, números de página y marcas de agua en todos los PDF, resaltado fiable, impresión en vectores, OCR de escaneos girados, permisos de PDF protegidos, un mismo PDF en una sola ventana |
+| 0.9.9 | 02/12/2026 | Sello de firma formal (recuadro con los datos, como los oficiales), firma manuscrita dibujada, escrita o desde foto (quita el fondo), revisión PAdES |
 | 0.9.8 | 01/12/2026 | Actualización automática desde Pliego (descarga, instala y vuelve a abrir), con vuelta a la versión anterior si la instalación falla |
 | 0.9.7 | 30/11/2026 | Edición de texto más fiable (anchos reales, espacios al copiar, fuente equivalente de Windows, fuente incrustada solo en parte), Windows 10: predeterminado desde el instalador, vista previa general de Windows se restaura al desactivar |
 | 0.9.6 | 30/11/2026 | Aviso de versión nueva y Archivo → Buscar actualizaciones, sugerencia de OCR al abrir un escaneo, permiso de rellenar/comentar al proteger con contraseña, correcciones (Ctrl+F tras el OCR, menús sin documento) |
